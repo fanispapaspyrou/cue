@@ -16,6 +16,7 @@ class Config:
     moodle_url: str
     moodle_token: str
     data_dir: Path
+    anthropic_api_key: str = ""
 
     def __repr__(self) -> str:  # never show the token
         return f"Config(moodle_url={self.moodle_url!r}, data_dir={self.data_dir!r})"
@@ -38,8 +39,9 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def load_config(env_file: Path = Path(".env")) -> Config:
-    """Real environment variables win over values in the .env file."""
+def load_config(env_file: Path = Path(".env"), *, need_moodle_token: bool = True) -> Config:
+    """Real environment variables win over values in the .env file.
+    `cue extract` works offline on data/, so it does not need the Moodle token."""
     file_values = parse_env_file(env_file)
 
     def get(key: str) -> str:
@@ -47,7 +49,8 @@ def load_config(env_file: Path = Path(".env")) -> Config:
 
     url = get("MOODLE_URL").rstrip("/")
     token = get("MOODLE_TOKEN")
-    missing = [k for k, v in (("MOODLE_URL", url), ("MOODLE_TOKEN", token)) if not v]
+    required = [("MOODLE_URL", url)] + ([("MOODLE_TOKEN", token)] if need_moodle_token else [])
+    missing = [k for k, v in required if not v]
     if missing:
         raise ConfigError(
             f"Missing {', '.join(missing)}. Copy .env.example to .env and fill it in."
@@ -55,4 +58,9 @@ def load_config(env_file: Path = Path(".env")) -> Config:
     if not url.startswith(("https://", "http://")):
         raise ConfigError("MOODLE_URL must start with https://")
     data_dir = Path(get("CUE_DATA_DIR") or "data")
-    return Config(moodle_url=url, moodle_token=token, data_dir=data_dir)
+    return Config(
+        moodle_url=url,
+        moodle_token=token,
+        data_dir=data_dir,
+        anthropic_api_key=get("ANTHROPIC_API_KEY"),
+    )

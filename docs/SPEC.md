@@ -43,6 +43,63 @@ Re-run: 18 requests, 0 downloads. What the real data showed:
 - Reused course shells mean announcements and files from past years are mixed in. Phase 2 must
   judge which year a document belongs to.
 
+## Phase 2 scope (done 2026-12-03): extraction with sources
+Goal: `uv run cue extract` turns the fetched data into a list of this year's projects per course,
+where every deadline, deliverable and rule points to the exact place it came from.
+
+What the fetched data looks like (2026-12-02): 102 PDFs (~1,850 pages, ~2.5M characters of
+text, mostly lecture slides), 4 PPTX, 2 DOCX, 1 HTML; 74 announcements (InfIntro alone has 50,
+from 2024-10 on); short section summaries and module descriptions. Two PDFs are scans with no
+text. Project briefs are a handful of files (e.g. "Εργασία Εξαμήνου 2026.pdf",
+"ΣΧΕΤΙΚΑ ΜΕ ΤΙΣ ΕΡΓΑΣΙΕΣ/*") plus announcements.
+
+In scope:
+1. **Sources.** Per course, from the latest snapshot + manifest: every file with readable text
+   (PDF, PPTX, DOCX, HTML, plain text), every announcement (subject + body), and the course
+   page text (section summaries, module descriptions, page modules). Each source gets a stable id
+   (`file:<path>`, `post:<id>`, `course:<section>`). Other types (xls, code) are listed as skipped.
+2. **Text.** PDF per page, PPTX per slide, DOCX/HTML/announcements as one unit. Cached in
+   `cache/text/<sha256 of file>.json`, so unchanged files are never parsed twice. A file with no text
+   (a scan) is reported, not guessed at.
+3. **Year.** The current academic year runs 1 Sept to 31 Aug (now 2026-2027). Announcements are
+   judged by date. Files are judged by Claude from their content and name (with evidence),
+   falling back to Moodle's `timemodified`. Claude's label is parsed loosely ("2026-27",
+   "2026/2027"); a lone year Y is current if Y = start+1, past if earlier, else unknown. Past-year sources are kept in the output but marked
+   `past_year` and never used for this year's deadlines.
+4. **Stage 1, screen (per source).** Claude reads the whole text of one source and returns notes:
+   is it about a project, assignment, exam or grading; which year; and each fact (project,
+   deliverable, deadline, submission rule, team rule, grading weight) with the page and a short
+   verbatim quote. Cached by text hash + prompt version + model, so a re-run only pays for new or
+   changed sources.
+5. **Stage 2, assemble (per course).** Claude gets the relevant notes of this year plus the
+   course name (not today's date: that would rebuild the list daily; the UI decides what is
+   upcoming or past from `due`) and returns the projects: title, type, summary, instructions,
+   deliverables, deadlines (ISO date/time when known, the original wording always, and whether it
+   is confirmed, tentative or changed by a later announcement), team and submission rules, grading
+   weight, and sources. When sources disagree, the newest one wins and the conflict is listed.
+   Cached by a hash of its inputs.
+6. **Verification (no trust in the model).** Every quote must appear (letters and digits only,
+   no accents, case-folded) in the cited source, with parts around "..." in order. A quote under
+   12 such characters proves nothing and fails. If it is on another page than cited, `page` is
+   corrected and `cited_page` keeps Claude's number. Facts that fail are kept but marked
+   `unverified` and shown as such. Output is validated against a pydantic schema.
+7. **Output.** `data/courses/<id>-<short>/extraction.json` (projects + per-source notes + skipped
+   sources + `errors`; a failed run still rewrites it with no projects, so it never looks current) and a CLI summary: per course, projects with deadlines and their sources, unverified
+   counts, API calls, tokens and estimated cost. Each run is appended to `data/extract_log.json`.
+8. **Flags.** `--course ID` (repeat), `--force` (ignore caches), `--dry-run` (list sources and the
+   estimated tokens/cost, no API calls).
+9. **Safety.** Text and notes come from `data/` and stay there (git-ignored). The Anthropic key is
+   read from the environment, `.env` or an `ant auth login` profile and never printed or saved.
+
+Models (decided 2026-12-02): stage 1 `claude-haiku-5-5` (cheap, reads every source),
+stage 2 `claude-opus-5-5`. First full run (2026-12-03): 146 calls, 1.32M input + 107K output tokens, $1.29;
+a second run made 0 calls. Later runs only pay for new or changed sources.
+Key: `ANTHROPIC_API_KEY` in `.env` (or the environment).
+
+Out of scope for Phase 2: OCR for scans, change detection between runs (Phase 3), UI, `.md` export.
+
+Pipeline: `sources -> text (cache) -> screen (cache) -> assemble (cache) -> verify -> extraction.json`.
+
 ## Data layout (`data/`, git-ignored, never committed or rehosted)
 ```
 data/
@@ -56,6 +113,8 @@ data/
       pages.json urls.json folders.json calendar.json
     files/<section>/<filename>         # current version of every file
     files/.history/<timestamp>/...     # previous versions of changed files
+    extraction.json                    # Phase 2 output: projects, sources, verified quotes
+    cache/text|notes|projects/         # Phase 2 caches (parsed text, stage 1, stage 2)
 ```
 `fileurl` values are stored without the token. The token is appended only at download time.
 
@@ -65,13 +124,12 @@ data/
 - JSON files, no database: enough for one user. Snapshots give history for Phase 3.
 - Moodle REST via POST to keep the token out of URLs in server logs and tracebacks.
 - Frontend later: TypeScript + React + Vite + Tailwind. Backend: FastAPI.
-- LLM: Claude API (Anthropic SDK), structured output via tool use.
+- LLM: Claude API (Anthropic SDK), structured outputs (`messages.parse` with pydantic models).
+  Tests never call the API: the extractor takes a client interface that tests replace with a fake.
 - Link to Moodle for original files in any UI. Never rehost course files publicly.
 
 ## Later phases (planned, not built)
-2. **Extraction**: PDF/PPTX/DOCX/HTML → text with page/slide numbers. Claude extracts per project:
-   title, course, instructions, deliverables, deadlines, team rules. Every deadline cites its source
-   (file + page/slide, assignment, or forum post). Output is validated JSON, cached by file hash.
+2. **Extraction**: see "Phase 2 scope" above.
 3. **Change detection**: diff consecutive snapshots + file manifest → `changes.json` per course
    (new or changed files, moved due dates, new announcements).
 4. **Web UI**: FastAPI + React. Project list, then one page per project (instructions, deadlines
@@ -95,7 +153,7 @@ data/
   `section/filename`, sanitized, and a module-id suffix is added on collision.
 
 ## Milestones
-1. Phase 1 fetch (this session). 2. Extraction. 3. Change detection. 4. Web UI. 5. Multi-user + e-class.
+1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection. 4. Web UI. 5. Multi-user + e-class.
 
 ## Acceptance test (Phase 1)
 1. With a valid `.env`, run `uv run cue fetch`.
@@ -105,3 +163,21 @@ data/
 4. Run again: every file is reported as skipped, and a new snapshot folder exists.
 5. `grep -r "$MOODLE_TOKEN" data/` finds nothing. Output never showed the token.
 6. With `MOODLE_TOKEN=bad`, the command exits non-zero with "Invalid Moodle token".
+
+## Acceptance test (Phase 2)
+1. `uv run cue extract --dry-run` lists every source per course with estimated tokens and cost, and
+   makes no API call.
+2. `uv run cue extract` exits 0 and prints, per course, this year's projects with deadlines and
+   their sources (file + page, or announcement + date).
+3. Known briefs are found: InfIntro "Εργασία Εξαμήνου 2026" and ManIntro's
+   "ΣΧΕΤΙΚΑ ΜΕ ΤΙΣ ΕΡΓΑΣΙΕΣ" project, with deadlines that match the PDFs when opened by hand.
+4. Past-year material (e.g. the MarkIntro 2024 exam announcement) is marked past year and is not
+   shown as a current deadline.
+5. Run again: zero API calls, same output.
+6. Every quote in `extraction.json` is either verified or marked `unverified`.
+
+
+Phase 2 result (2026-12-03): all 6 acceptance checks pass. Found: InfIntro semester project (teams by
+21.10.2026 23:59; report "the day before the exam period", no date yet), ManIntro group project
+(PowerPoint on eduportal by the evening of the exam day), MarkIntro optional group project, MathI
+MATLAB midterm slots 1-4 Dec, Acc written exam only. 103 quotes checked, 2 unverified (too short).

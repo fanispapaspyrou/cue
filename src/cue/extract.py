@@ -1,0 +1,750 @@
+"""Phase 2: find this year's projects, deliverables and deadlines, each with its source.
+
+Pipeline per course: sources -> screen each source (stage 1) -> assemble projects (stage 2)
+-> verify every quote against the source text -> extraction.json.
+Both stages are cached on disk, so a re-run only pays for new or changed sources.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import unicodedata
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal, Protocol, TypeVar
+
+from anthropic.types.beta import BetaOutputConfigParam
+from pydantic import BaseModel, ValidationError
+
+from cue.fetch import read_json, write_json
+from cue.sources import ATHENS, CourseSources, Source, academic_year, collect
+
+SCREEN_MODEL = "claude-haiku-5-5"
+ASSEMBLE_MODEL = "claude-opus-5-5"
+PROMPT_VERSION = 1
+# USD per million tokens (input, output). Haiku 5.5 costs more above 100K input tokens.
+PRICES: dict[str, tuple[float, float]] = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-haiku-5-5>100k": (0.50, 2.50),
+    "claude-opus-5-5": (4.00, 20.00),
+}
+STAGE2_ESTIMATE = 0.15  # USD per course for the Opus project list, for --dry-run
+CHARS_PER_TOKEN = 3.0  # rough, for --dry-run estimates only (Greek tokenises densely)
+FULL_TEXT_LIMIT = 30_000  # stage 2 gets the full text of briefs up to this many characters
+FULL_TEXT_TYPES = {"project_brief", "course_info", "announcement", "assignment"}
+
+T = TypeVar("T", bound=BaseModel)
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
+
+class ExtractError(Exception):
+    """A failed Claude call for one source or course (refused, cut off, network)."""
+
+    def __init__(self, message: str, usage: Usage | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage  # tokens already billed for the failed call, if known
+
+
+class FatalExtractError(ExtractError):
+    """A failure no retry can fix in this run (missing or invalid key): stop everything."""
+
+
+# ---------- output schemas (what Claude must return) ----------
+
+FactKind = Literal[
+    "project", "deliverable", "deadline", "submission", "team", "grading", "exam", "other"
+]
+DocType = Literal[
+    "project_brief",
+    "course_info",
+    "announcement",
+    "assignment",
+    "lecture",
+    "exercises",
+    "exam_info",
+    "other",
+]
+
+
+class Fact(BaseModel):
+    kind: FactKind
+    text: str
+    when: str | None
+    page: int
+    quote: str
+
+
+class SourceNotes(BaseModel):
+    relevant: bool
+    doc_type: DocType
+    academic_year: str | None
+    year_evidence: str | None
+    facts: list[Fact]
+
+
+class SourceRef(BaseModel):
+    source_id: str
+    page: int
+    quote: str
+
+
+class Item(BaseModel):
+    text: str
+    sources: list[SourceRef]
+
+
+class Deadline(BaseModel):
+    what: str
+    due: str | None
+    due_text: str
+    status: Literal["confirmed", "tentative", "changed", "unknown"]
+    sources: list[SourceRef]
+
+
+class Project(BaseModel):
+    title: str
+    kind: Literal[
+        "group_project",
+        "individual_assignment",
+        "exercise_set",
+        "presentation",
+        "exam",
+        "other",
+    ]
+    summary: str
+    instructions: list[Item]
+    deliverables: list[Item]
+    deadlines: list[Deadline]
+    rules: list[Item]
+    grading: list[Item]
+    conflicts: list[str]
+
+
+class CourseProjects(BaseModel):
+    projects: list[Project]
+    open_questions: list[str]
+
+
+# ---------- the model client ----------
+
+
+@dataclass
+class Usage:
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost: float = 0.0
+
+    def add(self, other: Usage) -> None:
+        self.calls += other.calls
+        self.input_tokens += other.input_tokens
+        self.output_tokens += other.output_tokens
+        self.cost += other.cost
+
+
+def price(model: str, input_tokens: int, output_tokens: int) -> float:
+    key = f"{model}>100k" if input_tokens > 100_000 and f"{model}>100k" in PRICES else model
+    inp, out = PRICES.get(key, PRICES[ASSEMBLE_MODEL])  # unknown model: assume the dearest
+    return (input_tokens * inp + output_tokens * out) / 1_000_000
+
+
+class LLM(Protocol):
+    def parse(
+        self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
+    ) -> tuple[T, Usage]: ...
+
+
+class AnthropicLLM:
+    """Claude through the official SDK. Streams, so long answers never hit HTTP timeouts."""
+
+    def __init__(self, api_key: str | None = None) -> None:
+        import anthropic
+
+        self._anthropic = anthropic
+        # No key: the SDK falls back to ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile.
+        self.client = anthropic.Anthropic(api_key=api_key or None, max_retries=4)
+
+    def parse(
+        self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
+    ) -> tuple[T, Usage]:
+        a = self._anthropic
+        # The schema goes in as plain JSON schema and is validated here, after the stream ends:
+        # the SDK's own parsing runs before stop_reason and the final usage arrive, which would
+        # hide why an answer failed (cut off, refused) and under-count its cost.
+        config: BetaOutputConfigParam = {
+            "effort": effort,
+            "format": {"type": "json_schema", "schema": a.transform_schema(schema)},
+        }
+        extra: dict[str, Any] = {}
+        if model == ASSEMBLE_MODEL:
+            # On a safety decline the API re-runs the request on a fallback model.
+            extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+        try:
+            with self.client.beta.messages.stream(
+                model=model,
+                max_tokens=32_000,
+                system=system,
+                messages=[{"role": "user", "content": user}],
+                output_config=config,
+                **extra,
+            ) as stream:
+                msg = stream.get_final_message()
+        except a.AuthenticationError as exc:
+            raise FatalExtractError("Invalid Anthropic API key (check ANTHROPIC_API_KEY)") from exc
+        except a.PermissionDeniedError as exc:
+            raise FatalExtractError(f"Anthropic API refused access to {model}") from exc
+        except a.APIConnectionError as exc:
+            raise ExtractError("Cannot reach the Anthropic API (network)") from exc
+        except a.APIStatusError as exc:
+            raise ExtractError(f"Anthropic API error {exc.status_code}: {exc.message}") from exc
+        except a.CredentialsError as exc:
+            raise FatalExtractError(f"Anthropic credentials problem: {exc}") from exc
+        except a.AnthropicError as exc:
+            raise ExtractError(f"Anthropic SDK error ({type(exc).__name__})") from exc
+        except TypeError as exc:
+            if "authentication method" not in str(exc):
+                raise
+            raise FatalExtractError(
+                "No Anthropic API key: add ANTHROPIC_API_KEY to .env or run `ant auth login`"
+            ) from exc
+        usage = _usage(msg)
+        problem = _stop_problem(msg.stop_reason)
+        if problem:
+            raise ExtractError(f"Claude's answer {problem}", usage)
+        text = "".join(b.text for b in msg.content if b.type == "text")
+        try:
+            return schema.model_validate_json(text), usage
+        except ValidationError as exc:
+            raise ExtractError("Claude's answer did not match the schema", usage) from exc
+
+    def close(self) -> None:
+        """Close the HTTP client: aborts calls still streaming (used on Ctrl-C)."""
+        self.client.close()
+
+
+def _stop_problem(stop_reason: str | None) -> str:
+    return {
+        "refusal": "was declined (refusal)",
+        "max_tokens": "was cut off (max_tokens)",
+    }.get(stop_reason or "", "")
+
+
+def _usage(msg: Any) -> Usage:
+    """Tokens of a (possibly partial) message: a failed call is still billed."""
+    u = getattr(msg, "usage", None)
+    if u is None:
+        return Usage(1)
+    usage = Usage(1, int(u.input_tokens or 0), int(u.output_tokens or 0))
+    usage.cost = price(str(getattr(msg, "model", "")), usage.input_tokens, usage.output_tokens)
+    return usage
+
+
+# ---------- prompts ----------
+
+SCREEN_SYSTEM = """\
+You read one source from a university course on Moodle (Athens University of Economics and
+Business, Department of Management Science and Technology). Sources are usually in Greek.
+The current academic year is {year} (1 September to 31 August).
+
+Find everything a student needs to know about graded work: projects, assignments, exercise sets
+to hand in, presentations, exams, how and where to submit, team rules, deadlines and grading
+weights. Ordinary lecture content (theory, examples, solved exercises) is not a fact.
+
+Rules:
+- Each fact needs `page` (the number in the nearest "[page N]" marker before it, or 1 if the
+  source has no markers) and `quote`: 5 to 25 words copied exactly, character for character,
+  from that page, that prove the fact. Never translate, fix or paraphrase a quote.
+- Write `text` in the language of the source, short and plain.
+- `when`: the fact's date as ISO 8601 (YYYY-MM-DD or YYYY-MM-DDTHH:MM, Athens time) only when
+  the source makes the full date clear; otherwise null. Never guess a year.
+- `academic_year`: the year this source is for, exactly in the form "YYYY-YYYY" (for example
+  "2026-2027"; a winter semester 2026 or spring semester 2027 is "2026-2027"), only from evidence
+  in the title or text (an explicit year, dated sessions, a dated announcement). Put the evidence in
+  `year_evidence`. If there is none, both are null.
+- `relevant` is false and `facts` is empty when the source has nothing about graded work.
+"""
+
+ASSEMBLE_SYSTEM = """\
+You build the list of graded work for one university course for the academic year {year}
+(1 September to 31 August), from notes taken on the course's Moodle sources. Students rely on
+this list to plan, so be exact and never invent anything.
+
+Each source block starts with its id. Its year is "current" (proven this year) or "unknown"
+(no proof either way; a source uploaded in an earlier year may still be in use). Prefer current
+sources; use an unknown one only when nothing current contradicts it, and say so in
+`open_questions`.
+
+For each project, assignment, exercise set, presentation or exam:
+- Fill `instructions`, `deliverables`, `rules` (team and submission rules) and `grading` with
+  short items in Greek when the sources are Greek.
+- `deadlines`: `due` as ISO 8601 (YYYY-MM-DD or YYYY-MM-DDTHH:MM, Athens time) when the date is
+  certain, else null; `due_text` is the original wording. `status`: confirmed (stated plainly),
+  tentative (approximate or "to be announced"), changed (a later announcement moved it; give
+  the newest date and list both sources), unknown.
+- Every item and deadline cites at least one source: `source_id` exactly as given, `page`, and
+  `quote` copied exactly from that source's facts or text (5 to 25 words). No citation, no item.
+- When sources disagree, the newest wins; describe the disagreement in `conflicts`.
+- Put anything a student should ask the teacher about in `open_questions`.
+Return an empty `projects` list if the notes contain no graded work.
+"""
+
+
+def screen_prompt(cs: CourseSources, src: Source) -> str:
+    when = datetime.fromtimestamp(src.date, ATHENS).strftime("%Y-%m-%d") if src.date else "?"
+    return (
+        f"Course: {cs.fullname} ({cs.shortname})\n"
+        f"Source: {src.title}\nType: {src.kind}\nSection: {src.section or '-'}\n"
+        f"Moodle date: {when}\n\n<source>\n{src.render()}\n</source>"
+    )
+
+
+# ---------- caching ----------
+
+
+def _key(*parts: Any) -> str:
+    raw = json.dumps(parts, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def screen_key(year: str, cs: CourseSources, src: Source) -> str:
+    return _key("screen", PROMPT_VERSION, SCREEN_MODEL, year, screen_prompt(cs, src))
+
+
+# ---------- quote verification ----------
+
+
+def normalise(text: str) -> str:
+    """Letters and digits only, no accents, case-folded: survives PDF spacing and line breaks."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    no_marks = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return "".join(c for c in no_marks.casefold() if c.isalnum())
+
+
+MIN_QUOTE = 12  # normalised characters: shorter quotes ("2026", "Εργασία") prove nothing
+MIN_PIECE = 6  # each part of a quote with "..." in it
+
+
+def _contains_in_order(text: str, pieces: list[str]) -> bool:
+    pos = 0
+    for piece in pieces:
+        found = text.find(piece, pos)
+        if found < 0:
+            return False
+        pos = found + len(piece)
+    return True
+
+
+def find_quote(src: Source, page: int, quote: str) -> int | None:
+    """The page the quote is really on (the cited page first), or None if it is nowhere
+    or too short to prove anything. Parts around "..." must appear in order."""
+    whole = normalise(quote)
+    if len(whole) < MIN_QUOTE:
+        return None
+    # Dots vanish in normalise(), so a quote with literal dots ("ΑΜ.ΑΜ.....pdf") matches whole.
+    # Only if that fails, read "..." / "…" as an ellipsis between parts.
+    parts = [normalise(p) for p in re.split(r"\.\.\.|…", quote)]
+    parts = [p for p in parts if p]
+    split_ok = len(parts) > 1 and all(len(p) >= MIN_PIECE for p in parts)
+    ordered = sorted(src.pages, key=lambda p: p.n != page)
+    for p in ordered:
+        if whole in normalise(p.text):
+            return p.n
+    if split_ok:
+        for p in ordered:
+            if _contains_in_order(normalise(p.text), parts):
+                return p.n
+    return None
+
+
+def verify_ref(ref: dict[str, Any], by_id: dict[str, Source]) -> dict[str, Any]:
+    src = by_id.get(ref.get("source_id", ""))
+    found = find_quote(src, int(ref.get("page") or 1), ref.get("quote", "")) if src else None
+    out = dict(ref)
+    out["verified"] = found is not None
+    if found is not None and found != out.get("page"):
+        out["cited_page"] = out.get("page")  # keep what Claude said; `page` is where it is
+        out["page"] = found
+    if src:
+        out["title"] = src.title
+        out["url"] = src.url
+        out["date"] = src.date
+    return out
+
+
+def verify_tree(obj: Any, by_id: dict[str, Source]) -> tuple[Any, int, int]:
+    """Verify every `sources` list in a dumped project tree. Returns (tree, checked, failed)."""
+    checked = failed = 0
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k == "sources" and isinstance(v, list):
+                refs = [verify_ref(r, by_id) for r in v]
+                checked += len(refs)
+                failed += sum(1 for r in refs if not r["verified"])
+                out[k] = refs
+            else:
+                out[k], c, f = verify_tree(v, by_id)
+                checked, failed = checked + c, failed + f
+        return out, checked, failed
+    if isinstance(obj, list):
+        items = []
+        for v in obj:
+            item, c, f = verify_tree(v, by_id)
+            items.append(item)
+            checked, failed = checked + c, failed + f
+        return items, checked, failed
+    return obj, 0, 0
+
+
+# ---------- per course ----------
+
+_RANGE = re.compile(r"(?<!\d)(20\d\d)\s*[-–—/]\s*(?:20)?(\d\d)(?!\d)")
+_YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
+
+
+def classify_year(label: str | None, current: str) -> str | None:
+    """Judge Claude's `academic_year` label: current | past | unknown (None: no label).
+    Tolerates "2026-27", "2026/2027" or an en dash. A single year is a semester: spring of
+    start+1 is this year, but 2026 alone could be spring 2026 (last year) or autumn 2026."""
+    if not label:
+        return None
+    start = int(current[:4])
+    m = _RANGE.search(label)
+    if m and int(m.group(2)) % 100 == (int(m.group(1)) + 1) % 100:
+        first = int(m.group(1))  # "2026-2027", "2026-27"; not a date like "2026-03"
+    elif m := _YEAR.search(label):
+        year = int(m.group(1))
+        if year == start + 1:
+            return "current"
+        return "past" if year < start else "unknown"
+    else:
+        return "unknown"
+    if first == start:
+        return "current"
+    return "past" if first < start else "unknown"
+
+
+@dataclass
+class SourceResult:
+    source: Source
+    status: str  # screened | cached | past_year | skipped | error
+    notes: SourceNotes | None = None
+    error: str = ""
+    current: str = ""  # the current academic year, e.g. 2026-2027
+
+    @property
+    def year(self) -> str:
+        """Final year verdict: the model's evidence wins over Moodle dates."""
+        if self.status == "past_year":
+            return "past"
+        verdict = classify_year(self.notes.academic_year, self.current) if self.notes else None
+        if verdict:
+            return verdict
+        return "current" if self.source.year == "current" else "unknown"
+
+
+@dataclass
+class CourseExtraction:
+    course: CourseSources
+    year: str
+    results: list[SourceResult] = field(default_factory=list)
+    projects: list[dict[str, Any]] = field(default_factory=list)
+    open_questions: list[str] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    assemble_cached: bool = False
+    quotes_checked: int = 0
+    quotes_failed: int = 0
+    errors: list[str] = field(default_factory=list)
+    estimate_tokens: int = 0
+    estimates: list[tuple[Source, int]] = field(default_factory=list)  # dry run, per source
+    needs_assemble: bool = False  # dry run: will the Opus project list be (re)built?
+    screen_count: int = 0  # sources sent (or to be sent) to stage 1
+
+
+def to_screen(cs: CourseSources) -> list[Source]:
+    """Usable sources, minus announcements whose date proves they are from a past year."""
+    return [s for s in cs.usable if not (s.kind == "post" and s.year == "past")]
+
+
+def assemble_prompt(ext: CourseExtraction) -> str:
+    blocks: list[str] = []
+    for r in ext.results:
+        if not (r.notes and r.notes.relevant) or r.year == "past":
+            continue
+        s = r.source
+        when = datetime.fromtimestamp(s.date, ATHENS).strftime("%Y-%m-%d") if s.date else "?"
+        lines = [
+            f'<source id="{s.id}">',
+            f"Title: {s.title}",
+            f"Type: {r.notes.doc_type} ({s.kind}), Moodle date: {when}, year: {r.year}",
+        ]
+        if r.notes.year_evidence:
+            lines.append(f"Year evidence: {r.notes.year_evidence}")
+        lines.append("Facts:")
+        for f in r.notes.facts:
+            date = f" [{f.when}]" if f.when else ""
+            lines.append(f'- p.{f.page} {f.kind}{date}: {f.text} | quote: "{f.quote}"')
+        if r.notes.doc_type in FULL_TEXT_TYPES and s.chars <= FULL_TEXT_LIMIT:
+            lines += ["Full text:", s.render()]
+        lines.append("</source>")
+        blocks.append("\n".join(lines))
+    if not blocks:
+        return ""
+    head = f"Course: {ext.course.fullname} ({ext.course.shortname})\n\n"
+    return head + "\n\n".join(blocks)
+
+
+def load_cached[M: BaseModel](path: Path, model: type[M]) -> M | None:
+    """A cached answer, or None when missing or unreadable (then it is simply redone)."""
+    try:
+        data = read_json(path, None)
+        return None if data is None else model.model_validate(data)
+    except (OSError, ValueError):  # JSONDecodeError and pydantic's ValidationError
+        return None
+
+
+def _screen_one(
+    llm: LLM, cs: CourseSources, src: Source, year: str, path: Path
+) -> tuple[SourceNotes | None, Usage, str]:
+    """Screen one source. Returns (notes, billed usage, error). Fatal errors propagate."""
+    try:
+        notes, usage = llm.parse(
+            model=SCREEN_MODEL,
+            system=SCREEN_SYSTEM.format(year=year),
+            user=screen_prompt(cs, src),
+            schema=SourceNotes,
+            effort="medium",
+        )
+    except FatalExtractError:
+        raise
+    except ExtractError as exc:
+        return None, exc.usage or Usage(), str(exc)
+    write_json(path, notes.model_dump(), "")
+    return notes, usage, ""
+
+
+def _screen_all(
+    ext: CourseExtraction,
+    llm: LLM,
+    screen: list[Source],
+    notes_dir: Path,
+    force: bool,
+    workers: int,
+    progress: Callable[[str], None],
+) -> None:
+    cs, year = ext.course, ext.year
+    # Identical sources (the same file filed twice) share one key: screen it once.
+    groups: dict[str, list[Source]] = {}
+    for src in screen:
+        groups.setdefault(screen_key(year, cs, src), []).append(src)
+    todo: list[tuple[str, Source]] = []
+    for key, srcs in groups.items():
+        cached = None if force else load_cached(notes_dir / f"{key}.json", SourceNotes)
+        if cached is not None:
+            ext.results += [SourceResult(s, "cached", cached, current=year) for s in srcs]
+        else:
+            todo.append((key, srcs[0]))
+
+    pool = ThreadPoolExecutor(max_workers=max(1, workers))
+    try:
+        futures = {
+            pool.submit(_screen_one, llm, cs, src, year, notes_dir / f"{key}.json"): key
+            for key, src in todo
+        }
+        for i, fut in enumerate(as_completed(futures), start=1):
+            notes, usage, error = fut.result()  # a fatal error stops the run here
+            ext.usage.add(usage)
+            for src in groups[futures[fut]]:
+                status = "error" if error else "screened"
+                ext.results.append(SourceResult(src, status, notes, error, current=year))
+                if error:
+                    ext.errors.append(f"{src.id}: {error}")
+            title = groups[futures[fut]][0].title
+            progress(f"  [{i}/{len(todo)}] {'error' if error else 'screened':8} {title}")
+    finally:
+        # On Ctrl-C or a fatal error, do not start the calls still queued (they would bill).
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def extract_course(
+    cdir: Path,
+    llm: LLM | None,
+    *,
+    moodle_url: str = "",
+    now: datetime | None = None,
+    force: bool = False,
+    workers: int = 4,
+    progress: Callable[[str], None] = lambda _msg: None,
+    track: list[CourseExtraction] | None = None,
+) -> CourseExtraction:
+    """Run both stages for one course. With llm=None this is a dry run: no API calls.
+    `track` receives the result before any call, so usage is known even after Ctrl-C."""
+    now = now or datetime.now(UTC)
+    year = academic_year(now)
+    cs = collect(cdir, moodle_url, now)
+    ext = CourseExtraction(course=cs, year=year)
+    if track is not None:
+        track.append(ext)
+    screen = to_screen(cs)
+    screen_ids = {s.id for s in screen}
+    ext.screen_count = len(screen)
+    for s in cs.sources:
+        if s.skipped:
+            ext.results.append(SourceResult(s, "skipped", error=s.skipped, current=year))
+        elif s.id not in screen_ids:
+            ext.results.append(SourceResult(s, "past_year", current=year))
+
+    cache = cdir / "cache"
+    if llm is None:  # dry run: estimate what is not cached yet, per source
+        for s in screen:
+            if force or not (cache / "notes" / f"{screen_key(year, cs, s)}.json").is_file():
+                tokens = int(len(screen_prompt(cs, s)) / CHARS_PER_TOKEN) + 700
+                ext.estimates.append((s, tokens))
+                ext.estimate_tokens += tokens
+        # Stage 2 can be due even with stage 1 cached (it failed before, or the prompt changed).
+        previous = read_json(cdir / "extraction.json", {})
+        ext.needs_assemble = bool(
+            ext.estimates
+            or force
+            or previous.get("errors")
+            or previous.get("prompt_version") != PROMPT_VERSION
+        )
+        return ext
+
+    _screen_all(ext, llm, screen, cache / "notes", force, workers, progress)
+    ext.results.sort(key=lambda r: r.source.id)  # stable stage-2 input, whatever the finish order
+    if any(r.status == "error" for r in ext.results):
+        ext.errors.append("projects not built: some sources failed in stage 1 (re-run to retry)")
+        write_extraction(cdir, ext, now)  # replace any older file: it must not look current
+        return ext
+
+    prompt = assemble_prompt(ext)
+    if prompt:
+        system = ASSEMBLE_SYSTEM.format(year=year)
+        key = _key("assemble", PROMPT_VERSION, ASSEMBLE_MODEL, system, prompt)
+        path = cache / "projects" / f"{key}.json"
+        result = None if force else load_cached(path, CourseProjects)
+        if result is not None:
+            ext.assemble_cached = True
+        else:
+            progress("  assembling projects...")
+            try:
+                result, usage = llm.parse(
+                    model=ASSEMBLE_MODEL,
+                    system=system,
+                    user=prompt,
+                    schema=CourseProjects,
+                    effort="high",
+                )
+            except FatalExtractError:
+                raise
+            except ExtractError as exc:
+                ext.usage.add(exc.usage or Usage())
+                ext.errors.append(f"projects not built: {exc}")
+                write_extraction(cdir, ext, now)
+                return ext
+            ext.usage.add(usage)
+            write_json(path, result.model_dump(), "")
+        by_id = {s.id: s for s in cs.sources}
+        tree, ext.quotes_checked, ext.quotes_failed = verify_tree(
+            [p.model_dump() for p in result.projects], by_id
+        )
+        ext.projects = tree
+        ext.open_questions = result.open_questions
+    write_extraction(cdir, ext, now)
+    return ext
+
+
+def _facts_out(r: SourceResult) -> list[dict[str, Any]]:
+    if not r.notes:
+        return []
+    by_id = {r.source.id: r.source}
+    out = []
+    for f in r.notes.facts:
+        ref = verify_ref({"source_id": r.source.id, "page": f.page, "quote": f.quote}, by_id)
+        out.append({**f.model_dump(), "page": ref["page"], "verified": ref["verified"]})
+    return out
+
+
+def write_extraction(cdir: Path, ext: CourseExtraction, now: datetime) -> None:
+    cs = ext.course
+    sources = []
+    for r in sorted(ext.results, key=lambda r: r.source.id):
+        s = r.source
+        sources.append(
+            {
+                "id": s.id,
+                "kind": s.kind,
+                "title": s.title,
+                "url": s.url,
+                "date": s.date,
+                "status": r.status if r.status != "cached" else "screened",
+                "year": r.year if r.notes or r.status == "past_year" else s.year,
+                "relevant": bool(r.notes and r.notes.relevant),
+                "doc_type": r.notes.doc_type if r.notes else None,
+                "academic_year": r.notes.academic_year if r.notes else None,
+                "year_evidence": r.notes.year_evidence if r.notes else None,
+                "facts": _facts_out(r),
+                "note": r.error,
+            }
+        )
+    write_json(
+        cdir / "extraction.json",
+        {
+            "course": {"id": cs.course_id, "shortname": cs.shortname, "fullname": cs.fullname},
+            "generated": now.isoformat(timespec="seconds"),
+            "academic_year": ext.year,
+            "models": {"screen": SCREEN_MODEL, "assemble": ASSEMBLE_MODEL},
+            "prompt_version": PROMPT_VERSION,
+            "projects": ext.projects,
+            "open_questions": ext.open_questions,
+            "quotes": {"checked": ext.quotes_checked, "unverified": ext.quotes_failed},
+            "errors": ext.errors,  # non-empty: projects are missing or incomplete
+            "sources": sources,
+        },
+        "",
+    )
+
+
+def course_dirs(data_dir: Path, course_ids: tuple[int, ...] = ()) -> list[Path]:
+    root = data_dir / "courses"
+    if not root.is_dir():
+        return []
+    dirs = sorted(p for p in root.iterdir() if p.is_dir() and (p / "course.json").is_file())
+    if course_ids:
+        wanted = {str(i) for i in course_ids}
+        dirs = [p for p in dirs if p.name.split("-", 1)[0] in wanted]
+    return dirs
+
+
+def log_run(data_dir: Path, started: str, exts: list[CourseExtraction]) -> None:
+    path = data_dir / "extract_log.json"
+    runs: list[Any] = read_json(path, [])
+    total = Usage()
+    for e in exts:
+        total.add(e.usage)
+    runs.append(
+        {
+            "started": started,
+            "finished": datetime.now(UTC).isoformat(timespec="seconds"),
+            "calls": total.calls,
+            "input_tokens": total.input_tokens,
+            "output_tokens": total.output_tokens,
+            "cost_usd": round(total.cost, 4),
+            "courses": [
+                {
+                    "shortname": e.course.shortname,
+                    "projects": len(e.projects),
+                    "unverified_quotes": e.quotes_failed,
+                    "errors": e.errors,
+                }
+                for e in exts
+            ],
+        }
+    )
+    write_json(path, runs, "")
