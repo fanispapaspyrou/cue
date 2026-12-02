@@ -1,0 +1,24 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# fetched course materials: copyrighted, never commit or rehost
+data/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Shared agent setup (overrides the global gitignore for this team repo).
+# Personal agent settings stay local.
+!AGENTS.md
+!CLAUDE.md
+!.claude/
+.claude/settings.local.json
+
+.DS_Store
