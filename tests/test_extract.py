@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from helpers import ATHENS, MOODLE, build_course
+
+from cue.cli import main, print_extraction
+from cue.extract import (
+    ASSEMBLE_MODEL,
+    SCREEN_MODEL,
+    CourseProjects,
+    Effort,
+    ExtractError,
+    FatalExtractError,
+    SourceNotes,
+    T,
+    Usage,
+    classify_year,
+    extract_course,
+    find_quote,
+    normalise,
+    verify_ref,
+)
+from cue.sources import Page, Source, academic_year
+
+NOW = datetime(2026, 12, 2, 12, tzinfo=ATHENS)
+
+BRIEF_NOTES = {
+    "relevant": True,
+    "doc_type": "project_brief",
+    "academic_year": "2026-2027",
+    "year_evidence": "title says 2026-2027",
+    "facts": [
+        {
+            "kind": "deadline",
+            "text": "Report due",
+            "when": "2026-12-15T23:59",
+            "page": 1,  # wrong page on purpose: the quote is on page 2
+            "quote": "Deadline 15/12/2026 at 23:59",
+        }
+    ],
+}
+POST_NOTES = {
+    "relevant": True,
+    "doc_type": "announcement",
+    "academic_year": "2026-2027",
+    "year_evidence": "posted 2026-11-20",
+    "facts": [
+        {
+            "kind": "deadline",
+            "text": "Deadline moved",
+            "when": "2026-12-20",
+            "page": 1,
+            "quote": "The project deadline moves to 20/12/2026.",
+        }
+    ],
+}
+PROJECTS = {
+    "projects": [
+        {
+            "title": "Semester project",
+            "kind": "group_project",
+            "summary": "A report.",
+            "instructions": [],
+            "deliverables": [
+                {
+                    "text": "One PDF report",
+                    "sources": [
+                        {
+                            "source_id": "file:Projects/brief.pdf",
+                            "page": 2,
+                            "quote": "Deliverable: one PDF report.",
+                        }
+                    ],
+                }
+            ],
+            "deadlines": [
+                {
+                    "what": "Report",
+                    "due": "2026-12-20",
+                    "due_text": "20/12/2026",
+                    "status": "changed",
+                    "sources": [
+                        {
+                            "source_id": "post:501",
+                            "page": 1,
+                            "quote": "deadline moves to 20/12/2026",
+                        },
+                        {
+                            "source_id": "file:Projects/brief.pdf",
+                            "page": 2,
+                            "quote": "Deadline 1 March 2027",  # invented: must be flagged
+                        },
+                    ],
+                }
+            ],
+            "rules": [],
+            "grading": [],
+            "conflicts": ["The brief says 15/12, a later announcement says 20/12."],
+        }
+    ],
+    "open_questions": [],
+}
+
+
+class FakeLLM:
+    """Answers by source title; records every call. Never touches the network."""
+
+    def __init__(self, fail_titles: tuple[str, ...] = ()) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.fail_titles = fail_titles
+        self.notes = {"brief.pdf": BRIEF_NOTES, "Deadline moved": POST_NOTES}
+
+    def parse(
+        self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
+    ) -> tuple[T, Usage]:
+        self.calls.append((model, user))
+        if schema is SourceNotes:
+            title = user.split("Source: ", 1)[1].split("\n", 1)[0]
+            if title in self.fail_titles:
+                raise ExtractError("boom")
+            data: dict[str, Any] = self.notes.get(
+                title,
+                {
+                    "relevant": False,
+                    "doc_type": "lecture",
+                    "academic_year": None,
+                    "year_evidence": None,
+                    "facts": [],
+                },
+            )
+            return schema.model_validate(data), Usage(1, 1000, 100, 0.001)
+        assert schema is CourseProjects
+        return schema.model_validate(PROJECTS), Usage(1, 5000, 800, 0.1)
+
+
+def screened_titles(llm: FakeLLM) -> list[str]:
+    return sorted(
+        u.split("Source: ", 1)[1].split("\n", 1)[0] for m, u in llm.calls if m == SCREEN_MODEL
+    )
+
+
+def test_extract_course_end_to_end(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    llm = FakeLLM()
+    ext = extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
+
+    # Past-year announcement, scan and xls are never sent to Claude.
+    assert screened_titles(llm) == sorted(
+        [
+            "Course page (sections and descriptions)",
+            "Deadline moved",
+            "brief.pdf",
+            "lecture1.pptx",
+            "sheet.docx",
+        ]
+    )
+    assert [m for m, _ in llm.calls].count(ASSEMBLE_MODEL) == 1
+    assemble_input = next(u for m, u in llm.calls if m == ASSEMBLE_MODEL)
+    assert 'source id="file:Projects/brief.pdf"' in assemble_input
+    assert "lecture1.pptx" not in assemble_input  # not relevant
+    assert "Old exam" not in assemble_input  # past year
+
+    assert ext.errors == []
+    assert ext.quotes_checked == 3 and ext.quotes_failed == 1
+    refs = ext.projects[0]["deadlines"][0]["sources"]
+    assert refs[0]["verified"] is True and refs[0]["url"].endswith("discuss.php?d=501")
+    assert refs[1]["verified"] is False
+
+    out = json.loads((cdir / "extraction.json").read_text(encoding="utf-8"))
+    assert out["academic_year"] == "2026-2027"
+    assert out["quotes"] == {"checked": 3, "unverified": 1}
+    srcs = {s["id"]: s for s in out["sources"]}
+    assert srcs["post:400"]["status"] == "past_year"
+    assert srcs["file:Projects/scan.pdf"]["status"] == "skipped"
+    brief_fact = srcs["file:Projects/brief.pdf"]["facts"][0]
+    assert brief_fact["verified"] is True and brief_fact["page"] == 2  # page corrected
+    assert srcs["file:Lectures/lecture1.pptx"]["relevant"] is False
+
+
+def test_second_run_uses_cache_and_force_does_not(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    extract_course(cdir, FakeLLM(), moodle_url=MOODLE, now=NOW)
+    again = FakeLLM()
+    ext = extract_course(cdir, again, moodle_url=MOODLE, now=NOW)
+    assert again.calls == []
+    assert ext.assemble_cached and ext.usage.calls == 0
+    assert ext.projects[0]["title"] == "Semester project"
+
+    forced = FakeLLM()
+    extract_course(cdir, forced, moodle_url=MOODLE, now=NOW, force=True)
+    assert len(forced.calls) == 6
+
+
+def test_changed_file_is_screened_again(tmp_path: Path) -> None:
+    from helpers import make_pdf
+
+    cdir = build_course(tmp_path)
+    extract_course(cdir, FakeLLM(), moodle_url=MOODLE, now=NOW)
+    (cdir / "files/Projects/brief.pdf").write_bytes(
+        make_pdf(["New brief for the semester project: deadline 10/1/2027"])
+    )
+    llm = FakeLLM()
+    extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
+    assert screened_titles(llm) == ["brief.pdf"]
+
+
+def test_stage1_failure_skips_stage2_and_is_retried(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    llm = FakeLLM(fail_titles=("sheet.docx",))
+    ext = extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
+    assert any("sheet.docx" in e and "boom" in e for e in ext.errors)
+    assert ASSEMBLE_MODEL not in [m for m, _ in llm.calls]
+    retry = FakeLLM()
+    ext = extract_course(cdir, retry, moodle_url=MOODLE, now=NOW)
+    assert screened_titles(retry) == ["sheet.docx"] and ext.errors == []
+
+
+def test_dry_run_makes_no_calls(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    ext = extract_course(cdir, None, moodle_url=MOODLE, now=NOW)
+    assert ext.screen_count == 5 and ext.estimate_tokens > 0
+    assert not (cdir / "extraction.json").exists()
+
+
+def test_quote_matching_survives_pdf_spacing_accents_and_ellipsis() -> None:
+    src = Source(
+        id="file:x.pdf",
+        kind="file",
+        title="x.pdf",
+        pages=[Page(1, "Εισαγωγή"), Page(2, "Η παράδοση της εργα-\nσίας γίνεται  έως 15/12.")],
+    )
+    assert normalise("Ά b-c\n") == "αbc"
+    assert find_quote(src, 1, "παράδοση της εργασίας") == 2  # hyphen + line break, other page
+    assert find_quote(src, 1, "ΠΑΡΑΔΟΣΗ ΤΗΣ ΕΡΓΑ- ΣΙΑΣ") == 2  # wrong page, still found
+    assert find_quote(src, 2, "Η παράδοση ... έως 15/12") == 2
+    assert find_quote(src, 2, "έως 16/12") is None
+    assert find_quote(src, 2, "...") is None
+
+
+def test_cli_extract_dry_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    build_course(tmp_path / "data")
+    env = tmp_path / "test.env"
+    env.write_text(f"MOODLE_URL={MOODLE}\n", encoding="utf-8")  # no Moodle token needed
+    code = main(
+        ["extract", "--dry-run", "--data-dir", str(tmp_path / "data"), "--env-file", str(env)]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "InfIntro: 5 sources to screen" in out
+    assert "Estimated cost" in out
+
+
+def test_cli_extract_without_data(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    env = tmp_path / "test.env"
+    env.write_text(f"MOODLE_URL={MOODLE}\n", encoding="utf-8")
+    code = main(["extract", "--data-dir", str(tmp_path / "none"), "--env-file", str(env)])
+    assert code == 2 and "Run `cue fetch` first" in capsys.readouterr().err
+
+
+# ---------- reviewer findings ----------
+
+
+@pytest.mark.parametrize(
+    ("label", "verdict"),
+    [
+        ("2026-2027", "current"),
+        ("2026-27", "current"),
+        ("2026/2027", "current"),
+        ("2026–2027", "current"),  # en dash
+        ("Ακαδημαϊκό έτος 2026 - 2027", "current"),
+        ("2027", "current"),  # spring semester 2027
+        ("2026", "unknown"),  # spring 2026 (past) or autumn 2026 (current)
+        ("2025-2026", "past"),
+        ("2023", "past"),
+        ("2027-2028", "unknown"),
+        ("next year", "unknown"),
+        (None, None),
+        ("", None),
+    ],
+)
+def test_classify_year_tolerates_formats(label: str | None, verdict: str | None) -> None:
+    assert classify_year(label, "2026-2027") == verdict
+
+
+def test_brief_with_loose_year_label_still_reaches_stage2(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    llm = FakeLLM()
+    llm.notes["brief.pdf"] = {**BRIEF_NOTES, "academic_year": "2026-27"}
+    extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
+    assemble_input = next(u for m, u in llm.calls if m == ASSEMBLE_MODEL)
+    assert 'source id="file:Projects/brief.pdf"' in assemble_input
+
+
+def test_academic_year_uses_athens_midnight() -> None:
+    # 31 Aug 22:30 UTC is already 1 Sept 01:30 in Athens.
+    assert academic_year(datetime(2026, 8, 31, 22, 30, tzinfo=UTC)) == "2026-2027"
+
+
+def test_short_or_out_of_order_quotes_do_not_verify() -> None:
+    src = Source(
+        id="file:x.pdf",
+        kind="file",
+        title="x.pdf",
+        pages=[Page(1, "Εργασία 2026. Η παράδοση γίνεται στο Moodle. Εξετάσεις 15/01.")],
+    )
+    assert find_quote(src, 1, "2026") is None
+    assert find_quote(src, 1, "Εργασία") is None
+    assert find_quote(src, 1, "Η παράδοση γίνεται στο Moodle") == 1
+    assert find_quote(src, 1, "Η παράδοση γίνεται ... Εξετάσεις 15/01") == 1
+    assert find_quote(src, 1, "Εξετάσεις 15/01 ... Η παράδοση γίνεται") is None
+
+
+def test_corrected_page_keeps_the_cited_page() -> None:
+    src = Source(
+        id="file:x.pdf",
+        kind="file",
+        title="x.pdf",
+        pages=[Page(1, "a"), Page(2, "Παράδοση έως 15/12 στο eclass")],
+    )
+    ref = verify_ref(
+        {"source_id": "file:x.pdf", "page": 1, "quote": "Παράδοση έως 15/12"}, {"file:x.pdf": src}
+    )
+    assert ref["verified"] and ref["page"] == 2 and ref["cited_page"] == 1
+
+
+def test_same_file_filed_twice_is_screened_once(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    manifest = json.loads((cdir / "manifest.json").read_text(encoding="utf-8"))
+    entry = next(v for v in manifest["files"].values() if v["path"] == "Projects/brief.pdf")
+    copy = cdir / "files/Projects/Folder/brief.pdf"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes((cdir / "files/Projects/brief.pdf").read_bytes())
+    manifest["files"]["https://moodle.test/copy"] = {**entry, "path": "Projects/Folder/brief.pdf"}
+    (cdir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    llm = FakeLLM()
+    ext = extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
+    # Same title, section, date and text: one call, both sources get the notes.
+    assert screened_titles(llm).count("brief.pdf") == 1
+    statuses = {r.source.id: r.status for r in ext.results}
+    assert statuses["file:Projects/brief.pdf"] == statuses["file:Projects/Folder/brief.pdf"]
+
+
+def test_corrupt_cache_file_is_redone(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    extract_course(cdir, FakeLLM(), moodle_url=MOODLE, now=NOW)
+    for f in (cdir / "cache/notes").glob("*.json"):
+        f.write_text("{broken", encoding="utf-8")
+    llm = FakeLLM()
+    ext = extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
+    assert len(screened_titles(llm)) == 5 and ext.errors == []
+
+
+class FatalLLM(FakeLLM):
+    def parse(
+        self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
+    ) -> tuple[T, Usage]:
+        self.calls.append((model, user))
+        raise FatalExtractError("Invalid Anthropic API key")
+
+
+def test_fatal_error_stops_without_running_queued_calls(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    llm = FatalLLM()
+    with pytest.raises(FatalExtractError):
+        extract_course(cdir, llm, moodle_url=MOODLE, now=NOW, workers=1)
+    assert len(llm.calls) == 1  # the other 4 sources were cancelled, not billed
+
+
+class CutOffLLM(FakeLLM):
+    def parse(
+        self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
+    ) -> tuple[T, Usage]:
+        if "Source: sheet.docx" in user:
+            self.calls.append((model, user))
+            raise ExtractError("Claude's answer was cut off", Usage(1, 2000, 32000, 0.02))
+        return super().parse(model=model, system=system, user=user, schema=schema, effort=effort)
+
+
+def test_failed_call_is_still_counted_and_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cdir = build_course(tmp_path)
+    ext = extract_course(cdir, CutOffLLM(), moodle_url=MOODLE, now=NOW)
+    assert ext.usage.output_tokens >= 32000
+    print_extraction(ext)
+    out = capsys.readouterr().out
+    assert "projects not built" in out and "no graded work" not in out
+
+
+def test_cli_fatal_error_exits_2_and_logs_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    build_course(tmp_path / "data")
+    env = tmp_path / "test.env"
+    env.write_text(f"MOODLE_URL={MOODLE}\n", encoding="utf-8")
+    monkeypatch.setattr("cue.cli.AnthropicLLM", lambda key: FatalLLM())
+    code = main(["extract", "--data-dir", str(tmp_path / "data"), "--env-file", str(env)])
+    assert code == 2
+    assert "Invalid Anthropic API key" in capsys.readouterr().err
+    log = json.loads((tmp_path / "data/extract_log.json").read_text(encoding="utf-8"))
+    assert len(log) == 1
+
+
+def test_literal_dots_in_a_quote_are_not_an_ellipsis() -> None:
+    text = "Η παράδοση θα πρέπει να γίνει σε ένα έγγραφο pdf με ονομασία ΑΜ.ΑΜ.ΑΜ.....pdf (Δηλαδή)"
+    src = Source(id="file:b.pdf", kind="file", title="b.pdf", pages=[Page(1, text)])
+    quote = "Η παράδοση θα πρέπει να γίνει σε ένα έγγραφο pdf με ονομασία ΑΜ.ΑΜ.ΑΜ.....pdf"
+    assert find_quote(src, 1, quote) == 1
+    assert find_quote(src, 1, "ΑΜ.ΑΜ.ΑΜ.....pdf (Δηλαδή) ... Η παράδοση θα") is None
+
+
+@pytest.mark.parametrize(
+    ("label", "verdict"),
+    [
+        ("2026-03", "unknown"),
+        ("2026-01-15", "unknown"),
+        ("2025-03", "past"),
+        ("2026-2028", "unknown"),
+    ],
+)
+def test_dates_are_not_year_ranges(label: str, verdict: str) -> None:
+    assert classify_year(label, "2026-2027") == verdict
+
+
+def test_failed_run_replaces_old_extraction(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    extract_course(cdir, FakeLLM(), moodle_url=MOODLE, now=NOW)
+    (cdir / "files/Exercises/sheet.docx").unlink()
+    from helpers import make_docx
+
+    make_docx(cdir / "files/Exercises/sheet.docx", ["Exercise 3 changed"])
+    extract_course(cdir, CutOffLLM(), moodle_url=MOODLE, now=NOW)
+    out = json.loads((cdir / "extraction.json").read_text(encoding="utf-8"))
+    assert out["projects"] == [] and out["errors"]
+
+
+def test_dry_run_counts_stage2_when_only_it_is_missing(tmp_path: Path) -> None:
+    cdir = build_course(tmp_path)
+    extract_course(cdir, FakeLLM(), moodle_url=MOODLE, now=NOW)
+    assert not extract_course(cdir, None, moodle_url=MOODLE, now=NOW).needs_assemble
+    data = json.loads((cdir / "extraction.json").read_text(encoding="utf-8"))
+    data["errors"] = ["projects not built: boom"]
+    (cdir / "extraction.json").write_text(json.dumps(data), encoding="utf-8")
+    dry = extract_course(cdir, None, moodle_url=MOODLE, now=NOW)
+    assert dry.estimates == [] and dry.needs_assemble
+
+
+def test_cli_summary_shows_announcement_date(capsys: pytest.CaptureFixture[str]) -> None:
+    from cue.cli import _ref
+
+    ref = {"source_id": "post:501", "title": "Deadline moved", "date": 1795000000, "verified": True}
+    assert _ref(ref).startswith("announcement ") and "Deadline moved [ok]" in _ref(ref)
