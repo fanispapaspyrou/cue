@@ -1,0 +1,68 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import tailwindcss from '@tailwindcss/vite'
+import react from '@vitejs/plugin-react'
+import type { Connect, Plugin } from 'vite'
+import { defineConfig } from 'vitest/config'
+
+const dataDir = fileURLToPath(new URL('../backend/data', import.meta.url))
+const coursesDir = join(dataDir, 'courses')
+
+const readJson = (path: string) => {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** Every fetched course. One that was never extracted, or whose file is broken, is still listed with
+ *  an error: the UI must not say "nothing to hand in" about a course nobody read. */
+function readCourses(): object[] | null {
+  if (!existsSync(coursesDir)) return null
+  const dirs = readdirSync(coursesDir).map((d) => join(coursesDir, d))
+  if (!dirs.some((d) => existsSync(join(d, 'extraction.json')))) return null
+  return dirs.flatMap((dir) => {
+    const extraction = readJson(join(dir, 'extraction.json'))
+    if (extraction) {
+      // The per-source debug list is large and the UI never shows it.
+      const { sources: _sources, ...course } = extraction
+      return [course]
+    }
+    if (!existsSync(join(dir, 'course.json')) && !existsSync(join(dir, 'extraction.json'))) return []
+    const { id = 0, shortname = '', fullname = basename(dir) } = readJson(join(dir, 'course.json')) ?? {}
+    // course.json is raw Moodle, where names are HTML-escaped.
+    return [{ course: { id, shortname, fullname: fullname.replaceAll('&amp;', '&') }, generated: '', errors: ['not extracted'], open_questions: [], projects: [] }]
+  })
+}
+
+/** Stands in for the future API on localhost, and is never part of a build. Courses come from `cue
+ *  extract`, events and hackathons from files you write. What does not exist is a 404. */
+function localApi(): Plugin {
+  const serve = (read: () => unknown): Connect.NextHandleFunction => (_req, res) => {
+    const data = read()
+    res.setHeader('Content-Type', 'application/json')
+    res.statusCode = data === null ? 404 : data === undefined ? 500 : 200
+    res.end(JSON.stringify(data ?? {}))
+  }
+  /** null: no file. undefined: a file that is not a JSON list. */
+  const list = (name: string) => () => {
+    const path = join(dataDir, `${name}.json`)
+    if (!existsSync(path)) return null
+    const data = readJson(path)
+    return Array.isArray(data) ? data : undefined
+  }
+  const use = ({ middlewares }: { middlewares: Connect.Server }) => {
+    middlewares.use('/api/courses', serve(readCourses))
+    middlewares.use('/api/events', serve(list('events')))
+    middlewares.use('/api/hackathons', serve(list('hackathons')))
+    middlewares.use('/api', serve(() => null))
+  }
+  return { name: 'cue-local-api', configureServer: use, configurePreviewServer: use }
+}
+
+export default defineConfig({
+  plugins: [react(), tailwindcss(), localApi()],
+  test: { include: ['src/**/*.test.ts'] },
+})

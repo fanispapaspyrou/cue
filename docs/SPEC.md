@@ -137,6 +137,12 @@ data/
    (new or changed files, moved due dates, new announcements).
 4. **Web UI**: FastAPI + React. Project list, then one page per project (instructions, deadlines
    with sources, change log, Download .md). Playwright e2e is added here.
+   Frontend built 2026-12-03 (see `frontend/README.md`), with the scope widened to three parts:
+   university projects, important events in Athens, and hackathons. Each announces new items and
+   lets students find a team or people to go with. A calendar shows all three together. Reading needs no
+   login; joining a team does. Still missing: FastAPI, the change log (Phase 3),
+   a source for events and hackathons, real sign-in (the login page takes an aueb.gr email but does not check it yet) and shared teams (both Phase 5), and push
+   notifications when cue is closed.
 5. **Multi-user**: @aueb.gr magic link, course selection, shared per-course fetching (fetched once,
    not per student), e-class via public announcement RSS
    (`/modules/announcements/rss.php?c=COURSECODE`), alerts.

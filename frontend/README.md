@@ -1,17 +1,65 @@
 # cue frontend
 
-Not started yet (Phase 4 in [../docs/SPEC.md](../docs/SPEC.md)). Planned stack: TypeScript,
-React, Vite, Tailwind. The UI should be minimal, calm and scannable: built for students with
-ADHD and anyone overwhelmed by scattered course information.
+TypeScript, React, Vite, Tailwind. Calm and scannable: built for students with ADHD and anyone
+overwhelmed by scattered information.
 
-## What to show
+```bash
+npm install         # Node 22.22 or newer
+npm run dev         # http://localhost:5173
+npm test            # unit tests (dates, ordering, export)
+npm run e2e         # browser tests, desktop and phone (once: npx playwright install chromium)
+```
 
-- A list of this year's projects across courses, soonest deadline first.
-- One page per project: summary, instructions, deliverables, rules, grading, deadlines
-  (with status), conflicts and open questions. Every item shows its source and links to the
-  original on Moodle (`url`). Never host course files ourselves.
-- Mark `verified: false` sources clearly ("quote not found in the source").
-- Later: what changed since the last check (Phase 3), and a "Download .md" button.
+`npm run dev` shows what is in `../backend/data` and nothing else:
+
+- **Projects**, once `uv run cue extract` has run. Courses that were fetched but not extracted show up as
+  not fully read.
+- **Events and hackathons**, from `events.json` and `hackathons.json` there, if you write them: lists of
+  `AthensEvent` and `Hackathon` in `src/types.ts`.
+
+Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for tests and never ships.
+
+## Design rules
+
+- **The best UI is no UI.** Home is three parts with the next thing in each. No cards, icons or
+  menus. Anything more appears only when asked for.
+- **White first, ciel second.** White is the page. Ciel is for what matters: "New", buttons, today, the
+  open tab and things in the calendar. Parts of cue do not get their own colours. The dark mode button
+  switches to the logo's charcoal and mint. White is the default, whatever the device prefers. Everything
+  is set at the top of `src/styles.css`.
+- **The calendar holds everything**: every project deadline (not only the
+  next one), events, and each hackathon's closing date and days. Anything longer than a week marks only
+  its first and last day. Deadlines without a date are listed under the month, never dropped. Its logic
+  is in `src/calendar.ts`.
+- **One layout.** Left: when. Right: what. The same on every page (`Row` in `src/parts.tsx`).
+- **Say how far, then when.** "5 days" is large, the exact date is small.
+- **Every fact opens** to the professor's exact words and a link to Moodle. Unverified quotes are
+  flagged on the line itself, and an unsure date is flagged wherever it appears. Course files are never hosted here.
+- **"New"** shows for a week after something comes out, until opened.
+- Greek or English from the browser, every string in `src/text.ts`. The font is Commissioner, which
+  is drawn for Greek as well as Latin.
+
+## What is real and what is not yet
+
+| | Now | Needs |
+|---|---|---|
+| Projects | Real, from `extraction.json` through Vite (`vite.config.ts`) | FastAPI `GET /api/courses` |
+| Events, hackathons | Empty, unless you write the two files above | A source, then two endpoints |
+| Find a team, find people | Shows groups from `GET /api/groups` (none yet). Yours stays in this browser (`src/groups.ts`); the UI says so | Accounts and a shared store |
+| Login | Only needed to join or start a team. Takes an aueb.gr email and remembers it in this browser (`src/session.ts`). **It protects nothing**: the address is not checked, and the page says so | A server that emails a sign-in link, and checks the session on every API call |
+| Announcements | "New" marks, and desktop notifications while cue is open. Every 5 minutes it re-reads the backend's files, not Moodle: nothing new appears until `cue fetch` and `cue extract` run again | Scheduled runs, and web push for phones and for when cue is closed |
+| Change log | Not built | Phase 3 `changes.json` |
+
+## Proposed API (to agree)
+
+- `GET /api/courses`: a list of the `extraction.json` objects below (top-level `sources` can be left
+  out). A 404 means "no course data yet"; an empty list means no projects.
+- `GET /api/events`, `GET /api/hackathons`: lists of `AthensEvent` and `Hackathon` in `src/types.ts`.
+  Times are Athens time without an offset, like `due`. `announced` is unix seconds.
+- `GET /api/groups`, `POST /api/groups`, `POST` and `DELETE /api/groups/ID/me`: `Group` in
+  `src/types.ts`. Only send `contact` to people who are in the group.
+- Projects have no id, so the UI derives one from the course id and the title. If a re-run rewords a
+  title, the project looks new and loses its team. A stable id from the backend would fix that.
 
 ## Data the backend produces today
 

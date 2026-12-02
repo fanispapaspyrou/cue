@@ -1,0 +1,173 @@
+@import 'tailwindcss';
+
+@theme inline {
+  --font-sans: 'Commissioner Variable', system-ui, sans-serif;
+  --color-ground: var(--ground);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+}
+
+/* White is the main colour and ciel the second. Dark mode (the button, `data-theme`) is the logo as it was
+   drawn: charcoal, off-white and mint. */
+:root {
+  color-scheme: light;
+  --ground: light-dark(#ffffff, #17181c);
+  --ink: light-dark(#17181c, #f1f1f3);
+  --soft: light-dark(#4a5560, #b4b7c0);
+  --accent: light-dark(#7ecdf2, #2dd4bf);
+  --on-accent: #17181c;
+  --line: light-dark(#cfe5f0, #33353d);
+  --raised: light-dark(#eaf6fd, #24262c);
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@layer base {
+  :root {
+    --gutter: clamp(1.25rem, 6vw, 6rem);
+  }
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 1.0625rem;
+    line-height: 1.5;
+  }
+  button {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+  ::selection {
+    background: var(--ink);
+    color: var(--ground);
+  }
+}
+
+@layer components {
+  /* A thing in the calendar. */
+  .entry {
+    background: var(--raised);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .entry:hover {
+    box-shadow: inset 0 0 0 2px var(--ink);
+  }
+  /* Where you are. */
+  .tab[aria-current] {
+    font-weight: 600;
+    box-shadow: inset 0 -3px var(--accent);
+  }
+  /* Today is the logo's dot. */
+  .today {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .text-soft {
+    color: var(--soft);
+  }
+  /* Commissioner's flare axis: the same letters, with a little more voice at large sizes. */
+  .display {
+    font-size: clamp(1.75rem, 1.2rem + 2.2vw, 3rem);
+    line-height: 1.12;
+    letter-spacing: -0.015em;
+    font-variation-settings: 'FLAR' 100;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+  }
+  .new-mark {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .link {
+    text-align: start;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.25em;
+  }
+  .link:hover,
+  .band:hover .cover {
+    text-decoration-color: currentColor;
+  }
+  /* The title's link covers its whole band, so there is nothing to aim for. */
+  .cover {
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.14em;
+    transition: text-decoration-color 0.15s;
+  }
+  .cover::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+  .button {
+    flex-shrink: 0;
+    min-height: 2.75rem;
+    padding: 0.5rem 1.25rem;
+    border-radius: 0.5rem;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
+  }
+  .button:hover {
+    background: color-mix(in oklab, var(--accent) 82%, var(--ink));
+  }
+  .field {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--soft);
+    border-radius: 0.5rem;
+    background: var(--raised);
+  }
+  .facts {
+    margin-top: -0.625rem;
+  }
+  .facts summary {
+    list-style: none;
+  }
+  .facts summary::-webkit-details-marker {
+    display: none;
+  }
+  .source {
+    color: var(--soft);
+    font-size: 0.9375rem;
+    white-space: nowrap;
+    text-decoration: underline dotted;
+    text-underline-offset: 0.25em;
+  }
+  .facts summary:hover .source,
+  .facts [open] .source {
+    text-decoration-style: solid;
+  }
+  .flag {
+    margin-inline: 0.5rem 0.25rem;
+    padding: 0.0625rem 0.375rem;
+    border: 1px solid currentColor;
+    border-radius: 0.25rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+}
+
+/* Pages fade into each other, quickly. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.14s;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}

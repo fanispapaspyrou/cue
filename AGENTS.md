@@ -4,8 +4,9 @@ Gathers each AUEB course project (instructions, deliverables, deadlines, changes
 ## Commands
 - Setup: `uv sync`, then `cp .env.example .env` and add your own MOODLE_TOKEN
 - Fetch: `uv run cue fetch` (`--all`, `--since-days N`, `--course ID`, `--delay S`) -> `data/`
-- Fast check: `scripts/check-fast.sh` (ruff + format + mypy strict) | Full: `scripts/check.sh` (+ pytest + build)
-- E2E (Phase 1): a live `uv run cue fetch`, run twice (second run must skip every file). Playwright arrives with the UI (Phase 4).
+- Fast check: `scripts/check-fast.sh` (ruff + format + mypy strict, oxlint + tsc) | Full: `scripts/check.sh` (+ pytest, vitest, both builds)
+- E2E (Phase 1): a live `uv run cue fetch`, run twice (second run must skip every file).
+- UI (in `frontend/`): `npm install`, `npm run dev`, `npm test`, `npm run e2e` (Playwright, needs `npx playwright install chromium` once)
 
 ## Architecture decisions
 - Python + uv, package `src/cue`, CLI `cue`: the later FastAPI backend reuses it.
@@ -13,7 +14,8 @@ Gathers each AUEB course project (instructions, deliverables, deadlines, changes
 - Moodle REST via POST: keeps the token out of URLs. Downloads need `?token=`; every message is redacted.
 - Courses chosen by `lastaccess`, not dates: DMST reuses course shells across years.
 - Files keyed by token-free `fileurl` in `manifest.json`; skip when timemodified + filesize match; old versions go to `files/.history/`.
-- Later: Claude API for extraction, FastAPI + React/Vite/Tailwind UI, e-class via public RSS.
+- UI: React/Vite/Tailwind in `frontend/`, design rules in its README. Until FastAPI exists, Vite serves `backend/data` at `/api/*` (`vite.config.ts`). No made-up data in the app: test data lives in `frontend/e2e/fixtures.ts`.
+- Later: FastAPI, e-class via public RSS.
 
 ## Phases
 1. Fetch (done). 2. Extraction with sources. 3. Change detection. 4. Web UI + Download .md. 5. Multi-user, e-class, alerts. Details in docs/SPEC.md.
