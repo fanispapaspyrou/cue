@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(scripts/check-fast.sh)",
+      "Bash(scripts/check.sh)",
+      "Bash(uv run *)",
+      "Bash(uv sync*)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(gh pr *)"
+    ],
+    "deny": ["Read(./.env)", "Read(./.env.*)"]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format.sh" }]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/verify.sh" }]
+      }
+    ]
+  }
+}
