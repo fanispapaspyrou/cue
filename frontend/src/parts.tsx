@@ -1,15 +1,16 @@
 import type { ReactNode } from 'react'
-import { Link, NavLink } from 'react-router'
+import { Link, NavLink, useLocation, useViewTransitionState } from 'react-router'
 import { useApp } from './state'
 import { type Item, nextLabel, type Section, sections, warning, whenExact, whenWords } from './feed'
+import { useEmail } from './session'
 import { useDark } from './theme'
 import { useText } from './text'
 
 /** The C is drawn in the text colour, so it shows on both backgrounds. */
 export function Logo({ className }: { className: string }) {
   return (
-    <svg viewBox="0 0 120 120" aria-hidden="true" className={className}>
-      <path d="M98.3 27.9A50 50 0 1 0 98.3 92.1" fill="none" stroke="currentColor" strokeWidth="20" strokeLinecap="round" />
+    <svg viewBox="0 0 120 120" aria-hidden="true" className={`logo ${className}`}>
+      <path pathLength={1} d="M98.3 27.9A50 50 0 1 0 98.3 92.1" fill="none" stroke="currentColor" strokeWidth="20" strokeLinecap="round" />
       <circle cx="60" cy="60" r="16" fill="var(--accent)" />
     </svg>
   )
@@ -30,7 +31,7 @@ export function ThemeButton({ className = '' }: { className?: string }) {
   const t = useText()
   const [dark, toggle] = useDark()
   return (
-    <button type="button" aria-label={t.darkMode} aria-pressed={dark} title={t.darkMode} onClick={toggle} className={className}>
+    <button type="button" aria-label={t.darkMode} aria-pressed={dark} title={t.darkMode} onClick={(e) => toggle(e.currentTarget)} className={className}>
       <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         {dark ? (
           <>
@@ -45,6 +46,22 @@ export function ThemeButton({ className = '' }: { className?: string }) {
   )
 }
 
+/** Sign in, or out. Signing in comes back to the page you were on. */
+export function Account({ className = '' }: { className?: string }) {
+  const t = useText()
+  const { pathname } = useLocation()
+  const [email, setEmail] = useEmail()
+  return email ? (
+    <button type="button" className={`link ${className}`} onClick={() => setEmail(() => '')}>
+      {t.signOut}
+    </button>
+  ) : (
+    <Link to="/login" viewTransition state={{ from: pathname }} className={`link ${className}`}>
+      {t.signIn}
+    </Link>
+  )
+}
+
 /** Every inner page: the logo goes home, the tabs go everywhere else. */
 export function Page({ title, children }: { title: string; children: ReactNode }) {
   const t = useText()
@@ -52,24 +69,35 @@ export function Page({ title, children }: { title: string; children: ReactNode }
   return (
     <div className="flex min-h-dvh flex-col">
       <title>{`${title} | cue`}</title>
-      <nav className="sticky top-0 z-20 flex h-13 justify-between gap-x-2 border-b border-line bg-ground px-(--gutter) text-[0.9375rem] max-[23rem]:px-3 max-[23rem]:text-[0.8125rem] sm:justify-start sm:gap-x-8">
+      <nav className="topbar sticky top-0 z-20 flex h-13 justify-between gap-x-2 border-b border-line bg-ground px-(--gutter) text-[0.9375rem] max-[23rem]:px-3 max-[23rem]:text-[0.8125rem] sm:justify-start sm:gap-x-8">
         <Link to="/" viewTransition className="flex items-center sm:pr-4">
           <Logo className="size-7" />
           <span className="sr-only">cue</span>
         </Link>
         {sections.map((s) => (
           <NavLink key={s} to={`/${s}`} viewTransition className="tab flex items-center px-1">
-            {t[s]}
+            {({ isActive }) => (
+              <>
+                {t[s]}
+                {isActive && <span className="tab-line" />}
+              </>
+            )}
           </NavLink>
         ))}
         <NavLink to="/calendar" viewTransition className="tab flex items-center px-1">
-          <CalendarIcon />
-          <span className="max-sm:sr-only">{t.calendar}</span>
+          {({ isActive }) => (
+            <>
+              <CalendarIcon />
+              <span className="max-sm:sr-only">{t.calendar}</span>
+              {isActive && <span className="tab-line" />}
+            </>
+          )}
         </NavLink>
-        {/* Phones have no room for it here. It is on home. */}
+        {/* Narrow screens have no room for these here. They are on home. */}
         <ThemeButton className="ml-auto max-sm:hidden" />
+        <Account className="self-center max-md:hidden" />
       </nav>
-      <main tabIndex={-1} className="flex-1 px-(--gutter) pt-10 pb-20 outline-none sm:pt-16">
+      <main tabIndex={-1} className="flex-1 overflow-x-clip px-(--gutter) pt-10 pb-20 outline-none sm:pt-16">
         {feed && failed && (
           <p role="status" className="mb-6 font-semibold">
             {t.stale}
@@ -91,14 +119,38 @@ export function Row({ left, children, className = '' }: { left: ReactNode; child
   )
 }
 
+/** On the way to or from its own page, an item's title and date move instead of disappearing.
+ *  Use it once per item on a page: two elements with one name cancel the whole transition. */
+export function useMoving(item: Item): (part: 'title' | 'when') => { viewTransitionName: string } | undefined {
+  const moving = useViewTransitionState(`/${item.section}/${item.id}`)
+  return (part) => (moving ? { viewTransitionName: `item-${part}` } : undefined)
+}
+
+/** An item's title, large when it leads the page. */
+export function Title({ item, big, as: Tag }: { item: Item; big: boolean; as: 'h1' | 'h2' | 'h3' }) {
+  const moving = useMoving(item)
+  return (
+    <Tag className={big ? 'display font-semibold' : 'text-xl font-semibold'} style={moving('title')}>
+      {Tag === 'h1' ? (
+        item.title
+      ) : (
+        <Link to={`/${item.section}/${item.id}`} viewTransition className="cover">
+          {item.title}
+        </Link>
+      )}
+    </Tag>
+  )
+}
+
 export function When({ item, big = false }: { item: Item; big?: boolean }) {
   const t = useText()
   const { now } = useApp()
   const what = item.over ? null : nextLabel(item, t)
   const d = item.over ? null : item.deadline
+  const moving = useMoving(item)
   const flag = d && warning(d, t)
   return (
-    <p>
+    <p style={moving('when')}>
       <span className={big ? 'display mb-1 block font-light' : 'block text-xl'}>{whenWords(item, now, t)}</span>
       {what && <span className="mr-2.5">{what}</span>}
       <span className="inline-block text-soft">{whenExact(item, now, t)}</span>
@@ -144,7 +196,7 @@ export function Nothing({ section }: { section: Section }) {
   const { feed } = useApp()
   if (!feed || (section === 'projects' ? feed.incomplete.length > 0 : feed.problems.includes(section))) return null
   return (
-    <p className="display font-light">
+    <p className="text-soft">
       {section === 'projects' && !feed.connected ? t.notConnected : t.nothing[section]}
     </p>
   )

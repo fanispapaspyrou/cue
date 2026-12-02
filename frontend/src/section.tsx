@@ -1,7 +1,6 @@
-import { Link } from 'react-router'
 import { useApp } from './state'
 import type { Item, Section } from './feed'
-import { Context, Incomplete, Nothing, NotReady, Page, Row, When } from './parts'
+import { Context, Incomplete, Nothing, NotReady, Page, Row, Title, When } from './parts'
 import { useText } from './text'
 
 export function SectionPage({ section }: { section: Section }) {
@@ -40,11 +39,7 @@ function ListItem({ item, big }: { item: Item; big: boolean }) {
   return (
     <li className="band relative">
       <Row left={<When item={item} big={big} />}>
-        <h2 className={big ? 'display font-semibold' : 'text-xl font-semibold'}>
-          <Link to={`/${item.section}/${item.id}`} viewTransition className="cover">
-            {item.title}
-          </Link>
-        </h2>
+        <Title item={item} big={big} as="h2" />
         <Context item={item} fresh={isNew(item)} />
       </Row>
     </li>

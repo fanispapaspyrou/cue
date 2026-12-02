@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { addMonths, byDay, type Entry, monthKey, monthStart, undated, weeksOf } from './calendar'
 import { sections, warning } from './feed'
 import { Incomplete, NotReady, Page } from './parts'
@@ -15,6 +15,7 @@ export function CalendarPage() {
   const t = useText()
   const { feed, now } = useApp()
   const [params] = useSearchParams()
+  const { state } = useLocation() as { state: { going?: 'back' | 'on' } | null }
   const month = monthStart(params.get('month'), now)
   const thisMonth = monthStart(null, now)
   const next = addMonths(month, 1)
@@ -32,13 +33,13 @@ export function CalendarPage() {
       <div className="mb-6 flex flex-wrap items-baseline gap-x-6 gap-y-2">
         <h1 className="display font-semibold">{name}</h1>
         <nav aria-label={t.calendar} className="flex gap-x-5">
-          <Month to={addMonths(month, -1)}>{t.previous}</Month>
-          <Month to={next}>{t.next}</Month>
-          {month !== thisMonth && <Month to={thisMonth}>{t.today}</Month>}
+          <Month to={addMonths(month, -1)} from={month}>{t.previous}</Month>
+          <Month to={next} from={month}>{t.next}</Month>
+          {month !== thisMonth && <Month to={thisMonth} from={month}>{t.today}</Month>}
         </nav>
       </div>
       {!feed && <NotReady />}
-      <table className="w-full table-fixed border-collapse">
+      <table key={month} data-going={state?.going} className="month w-full table-fixed border-collapse">
         <caption className="sr-only">{name}</caption>
         <thead>
           <tr>
@@ -73,7 +74,7 @@ export function CalendarPage() {
           </section>
         ))}
       </div>
-      {feed?.connected && feed.incomplete.length === 0 && feed.problems.length === 0 && listed.length === 0 && <p className="mt-8 text-xl lg:hidden">{t.freeMonth}</p>}
+      {feed?.connected && feed.incomplete.length === 0 && feed.problems.length === 0 && listed.length === 0 && <p className="mt-8 text-soft lg:hidden">{t.freeMonth}</p>}
       {loose.length > 0 && (
         <section className="mt-12 max-w-2xl">
           <h2 className="mb-2 text-xl">{t.noDate}</h2>
@@ -88,7 +89,7 @@ export function CalendarPage() {
           </ul>
         </section>
       )}
-      {feed && !feed.connected && <p className="mt-8 text-xl">{t.notConnected}</p>}
+      {feed && !feed.connected && <p className="mt-8 text-soft">{t.notConnected}</p>}
       {sections.map((s) => (
         <Incomplete key={s} section={s} />
       ))}
@@ -96,9 +97,13 @@ export function CalendarPage() {
   )
 }
 
-function Month({ to, children }: { to: number; children: ReactNode }) {
+function Month({ to, from, children }: { to: number; from: number; children: ReactNode }) {
   return (
-    <Link to={`/calendar?month=${monthKey(to)}`} preventScrollReset className="link py-1">
+    <Link
+      to={`/calendar?month=${monthKey(to)}`}
+      state={{ going: to < from ? 'back' : 'on' }}
+      preventScrollReset
+      className="link py-1">
       {children}
     </Link>
   )

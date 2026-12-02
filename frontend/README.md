@@ -25,7 +25,7 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
   menus. Anything more appears only when asked for.
 - **White first, ciel second.** White is the page. Ciel is for what matters: "New", buttons, today, the
   open tab and things in the calendar. Parts of cue do not get their own colours. The dark mode button
-  switches to the logo's charcoal and mint. White is the default, whatever the device prefers. Everything
+  swaps white for charcoal and keeps the same ciel. White is the default, whatever the device prefers. Everything
   is set at the top of `src/styles.css`.
 - **The calendar holds everything**: every project deadline (not only the
   next one), events, and each hackathon's closing date and days. Anything longer than a week marks only
@@ -36,6 +36,11 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 - **Every fact opens** to the professor's exact words and a link to Moodle. Unverified quotes are
   flagged on the line itself, and an unsure date is flagged wherever it appears. Course files are never hosted here.
 - **"New"** shows for a week after something comes out, until opened.
+- **Motion only explains.** The logo draws itself once per visit, then it, the open tab's line and the
+  title you tapped travel between pages. Months come from the side you head to, quotes unfold, and dark
+  mode spreads from its button. Everything takes under half a second except the logo's first drawing, and
+  all of it is off when the device asks for less motion. No scroll effects, no entrances, no loops. See
+  "Motion" in `src/styles.css`.
 - Greek or English from the browser, every string in `src/text.ts`. The font is Commissioner, which
   is drawn for Greek as well as Latin.
 

@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router'
 import { useApp } from './state'
 import type { Item, Section } from './feed'
 import { download, place, toMarkdown, webUrl } from './markdown'
-import { NotReady, Page, Row, When } from './parts'
+import { NotReady, Page, Row, Title, When } from './parts'
 import { type Text, useText } from './text'
 import { exact, parseWall } from './time'
 import { Together } from './together'
@@ -42,7 +42,7 @@ function Body({ item }: { item: Item }) {
   return (
     <>
       <Row left={<When item={item} big />}>
-        <h1 className="display font-semibold">{item.title}</h1>
+        <Title item={item} big as="h1" />
         <p className="mt-2 text-soft">{item.context}</p>
         <p className="mt-6 text-xl leading-relaxed">{summary}</p>
         {canTeamUp && (

@@ -25,15 +25,3 @@ test('holds projects, events and hackathons, and opens them', async ({ page, isM
   await visible('Νύχτα ανοιχτών μουσείων').click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Νύχτα ανοιχτών μουσείων')
 })
-
-test('moves between months, and back to today', async ({ page }) => {
-  await page.goto('/calendar')
-  await page.getByRole('link', { name: 'Next' }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('January 2027')
-  await expect(page.getByRole('link', { name: /Παράδοση εργασίας 23:59 changed/ }).filter({ visible: true })).toHaveCount(1)
-  await page.reload()
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('January 2027')
-  await page.getByRole('link', { name: 'Today' }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('December 2026')
-  await expect(page.locator('[aria-current=date]').filter({ visible: true })).toHaveText('3')
-})

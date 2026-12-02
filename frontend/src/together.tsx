@@ -16,13 +16,13 @@ export function Together({ itemId, event }: { itemId: string; event: boolean }) 
   const [step, setStep] = useState<Step>({ at: location.state?.finding ? 'list' : 'closed' })
   /** Looking is open to everyone. Being in a team needs a name behind it. */
   const signedInOnly = (action: () => void) =>
-    signedIn ? action() : void navigate('/login', { state: { from: location.pathname } })
+    signedIn ? action() : void navigate('/login', { viewTransition: true, state: { from: location.pathname, finding: true } })
   const names = (people: Person[]) =>
     new Intl.ListFormat(t.locale, { type: 'conjunction' }).format(people.map((p) => p.name))
 
   if (joined || started) {
     return (
-      <div className="mt-8" role="status">
+      <div key="in" className="appear mt-8" role="status">
         <p className="text-xl font-semibold">{joined ? t.joined : t.started}</p>
         {joined && (
           <ul className="mt-2 text-lg">
@@ -51,7 +51,7 @@ export function Together({ itemId, event }: { itemId: string; event: boolean }) 
 
   if (step.at === 'closed') {
     return (
-      <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
+      <div key="closed" className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
         <button type="button" className="button" onClick={() => setStep({ at: 'list' })}>
           {event ? t.findPeople : t.findTeam}
         </button>
@@ -65,7 +65,7 @@ export function Together({ itemId, event }: { itemId: string; event: boolean }) 
   if (step.at === 'list') {
     const knowsMe = me.name !== '' && me.contact !== ''
     return (
-      <div className="mt-8">
+      <div key="list" className="appear mt-8">
         {groups.length === 0 && <p className="text-lg">{t.nobodyYet}</p>}
         <ul className="space-y-6">
           {groups.map((g) => (
@@ -136,7 +136,7 @@ function AboutMe(props: {
   }
 
   return (
-    <form ref={form} onSubmit={submit} className="mt-8 max-w-md space-y-5">
+    <form ref={form} onSubmit={submit} className="appear mt-8 max-w-md space-y-5">
       {props.withNote && <Field name="note" label={t.yourNote} hint={t.noteHint} required={false} />}
       <Field name="name" label={t.yourName} value={props.me.name} autoComplete="given-name" />
       <Field name="contact" label={t.yourContact} hint={t.contactHint} value={props.me.contact} />

@@ -9,7 +9,7 @@ export function Login() {
   const t = useText()
   const [, setEmail] = useEmail()
   const navigate = useNavigate()
-  const { key, state } = useLocation() as { key: string; state: { from?: string } | null }
+  const { key, state } = useLocation() as { key: string; state: { from?: string; finding?: boolean } | null }
   const [wrong, setWrong] = useState(false)
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
@@ -17,7 +17,7 @@ export function Login() {
     const email = auebEmail(String(new FormData(e.currentTarget).get('email') ?? ''))
     if (email) {
       setEmail(() => email)
-      void navigate(state?.from ?? '/', { replace: true, state: { finding: true } })
+      void navigate(state?.from ?? '/', { replace: true, viewTransition: true, state: { finding: state?.finding } })
       return
     }
     setWrong(true)
@@ -31,13 +31,13 @@ export function Login() {
       <button
         type="button"
         className="link self-start py-2"
-        onClick={() => void (key === 'default' ? navigate('/', { replace: true }) : navigate(-1))}
+        onClick={() => void (key === 'default' ? navigate('/', { replace: true, viewTransition: true }) : navigate(-1))}
       >
         {t.goBack}
       </button>
       <form noValidate onSubmit={submit} className="my-auto w-full max-w-sm pt-6">
         <h1>
-          <Link to="/" className="inline-block">
+          <Link to="/" viewTransition className="inline-block">
             <Logo className="size-24" />
             <span className="sr-only">cue</span>
           </Link>

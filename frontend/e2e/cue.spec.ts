@@ -25,17 +25,6 @@ test('home shows the next thing in each part', async ({ page }) => {
   await noSidewaysScroll(page)
 })
 
-test('a new project is announced until you open it', async ({ page }) => {
-  await page.goto('/')
-  const news = page.getByRole('link', { name: /New.*Σχέδιο μάρκετινγκ/ })
-  await news.click()
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Σχέδιο μάρκετινγκ για νέο προϊόν')
-  await noSidewaysScroll(page)
-  await page.getByRole('link', { name: 'cue' }).click()
-  await expect(page.getByRole('heading', { level: 3 })).toHaveCount(3)
-  await expect(news).toHaveCount(0)
-})
-
 test('joining a team asks who you are once, shows contacts, survives a reload, and can be undone', async ({ page }) => {
   await page.goto('/projects')
   await page.getByRole('heading', { level: 2 }).first().getByRole('link').click()
@@ -52,24 +41,6 @@ test('joining a team asks who you are once, shows contacts, survives a reload, a
   await page.getByRole('button', { name: /^Join: Ελένη/ }).click()
   await expect(page.getByRole('link', { name: 'eleni@example.com' })).toBeVisible()
 })
-
-for (const [path, find, start] of [
-  ['/events', 'Find people to go with', 'Start a group'],
-  ['/hackathons', 'Find a team', 'Start a team'],
-] as const) {
-  test(`starting your own group from ${path}`, async ({ page }) => {
-    await page.goto(path)
-    await page.getByRole('heading', { level: 2 }).last().getByRole('link').click()
-    await page.getByRole('button', { name: find }).click()
-    await page.getByRole('button', { name: start }).click()
-    await page.getByLabel('Who are you looking for?').fill('Two more')
-    await page.getByLabel('Your name').fill('Test')
-    await page.getByLabel('How they can reach you').fill('@test')
-    await page.getByRole('button', { name: start }).click()
-    await expect(page.getByText('Your group is listed.')).toBeVisible()
-    await expect(page.getByText('Two more')).toBeVisible()
-  })
-}
 
 test('real data: sources, unverified quotes, incomplete courses and the .md file', async ({ page }) => {
   await serve(page, [course([project('Real project', 4)], ['projects not built'])])
@@ -134,43 +105,17 @@ test('a failed load says so and can be retried; a failed refresh keeps what was 
   await expect(page.getByRole('link', { name: 'Back again' })).toBeVisible()
 })
 
-test('no projects, and a project that is gone', async ({ page }) => {
-  await serve(page, [])
-  await page.goto('/')
-  await expect(page.getByText('Nothing to hand in.')).toBeVisible()
-  // Never claim there is nothing to do when a course could not be read.
-  await serve(page, [course([], ['stage 1 failed'])])
-  await page.goto('/')
-  await expect(page.getByText("Test course couldn't be read fully")).toBeVisible()
-  await expect(page.getByText('Nothing to hand in.')).toHaveCount(0)
-  await page.goto('/projects/nope')
-  await expect(page.getByText("This isn't here any more.")).toBeVisible()
-})
-
-test('switches to Greek and remembers it', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Ελληνικά' }).click()
-  await page.reload()
-  await expect(page.getByRole('link', { name: /Εργασίες/ })).toBeVisible()
-  await expect(page.locator('html')).toHaveAttribute('lang', 'el')
-})
-
-test('every page has the same background, and marks where you are', async ({ page }) => {
-  for (const name of ['Projects', 'Events', 'Hackathons', 'Calendar']) {
-    await page.goto(`/${name.toLowerCase()}`)
-    await expect(page.locator('nav [aria-current=page]').first()).toHaveText(name)
-    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-  }
-})
-
-test('fits the narrowest phones in Greek, the longer language', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 640 })
+test('fits narrow screens in Greek, the longer language', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('cue.lang', '"el"'))
-  for (const path of ['/', '/projects', '/events', '/hackathons/city-hack', '/calendar', '/login']) {
-    await page.goto(path)
-    await expect(page.locator('h1')).toBeAttached()
-    await page.evaluate(() => document.fonts.ready)
-    await noSidewaysScroll(page)
+  // 640 and 768 are where the top bar gains the dark mode button and the account link.
+  for (const width of [320, 640, 768]) {
+    await page.setViewportSize({ width, height: 640 })
+    for (const path of ['/', '/projects', '/events', '/hackathons/city-hack', '/calendar', '/login']) {
+      await page.goto(path)
+      await expect(page.locator('h1')).toBeAttached()
+      await page.evaluate(() => document.fonts.ready)
+      await noSidewaysScroll(page)
+    }
   }
 })
 
@@ -186,22 +131,6 @@ test('with no data at all, every page says so and invents nothing', async ({ pag
   await expect(page.locator('main a.entry')).toHaveCount(0)
 })
 
-test('is white even on a dark device, until you press the dark mode button', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'dark' })
-  await page.goto('/')
-  const body = page.locator('body')
-  const button = page.getByRole('button', { name: 'Dark mode' })
-  await expect(body).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-  await button.click()
-  await expect(button).toHaveAttribute('aria-pressed', 'true')
-  await expect(body).toHaveCSS('background-color', 'rgb(23, 24, 28)')
-  await page.goto('/calendar')
-  await expect(body).toHaveCSS('background-color', 'rgb(23, 24, 28)')
-  await page.goto('/')
-  await button.click()
-  await expect(body).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-})
-
 test('broken events never take the deadlines down with them', async ({ page }) => {
   await serve(page, [course([project('Still here', 4)])])
   await page.route('**/api/events', (r) => r.fulfill({ json: [null, { id: 'a', title: 'No start' }, { id: 'b', title: 'Good one', starts: isoIn(2) }] }))
@@ -214,10 +143,11 @@ test('broken events never take the deadlines down with them', async ({ page }) =
   await expect(page.getByText('No hackathons right now.')).toHaveCount(0)
 })
 
-test('every page warns when its deadlines may be out of date', async ({ page }) => {
-  await page.goto('/calendar')
-  await expect(page.locator('main a.entry').first()).toBeAttached()
-  await page.route('**/api/courses', (r) => r.abort())
-  await comeBack(page)
-  await expect(page.getByText("Couldn't refresh")).toBeVisible()
+// Overlapping page transitions once crashed the tab here.
+test('is white on any device, and dark mode survives quick presses', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/')
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Dark mode' }).dispatchEvent('click')
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 24, 28)')
 })

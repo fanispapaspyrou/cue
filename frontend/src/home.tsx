@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { useApp } from './state'
 import { type Section, sections } from './feed'
-import { Context, Incomplete, Logo, NewMark, Nothing, NotReady, Row, ThemeButton, When } from './parts'
-import { useEmail } from './session'
+import { Account, Context, Incomplete, Logo, NewMark, Nothing, NotReady, Row, ThemeButton, Title, When } from './parts'
 import { useText } from './text'
 import { canNotify } from './notify'
 import { exact, formatWall } from './time'
@@ -24,13 +23,11 @@ export function Home() {
           <span className="text-soft max-sm:hidden">
             {formatWall(now, t.locale, { weekday: 'long', day: 'numeric', month: 'long' })}
           </span>
-          <span className="text-soft sm:hidden">
-            {formatWall(now, t.locale, { weekday: 'short', day: 'numeric', month: 'short' })}
-          </span>
           <Link to="/calendar" viewTransition className="link font-semibold">
             {t.calendar}
           </Link>
           <ThemeButton />
+          <Account />
         </div>
       </header>
       {feed ? (
@@ -63,11 +60,7 @@ function Band({ section }: { section: Section }) {
       </h2>
       {lead ? (
         <Row left={<When item={lead} big />}>
-          <h3 className="display font-semibold">
-            <Link to={`/${section}/${lead.id}`} viewTransition className="cover">
-              {lead.title}
-            </Link>
-          </h3>
+          <Title item={lead} big as="h3" />
           <Context item={lead} fresh={isNew(lead)} />
           {news.length > 0 && (
             <ul className="mt-4 space-y-2">
@@ -93,7 +86,6 @@ function Band({ section }: { section: Section }) {
 function Footer() {
   const t = useText()
   const { feed, failed, toggleLang } = useApp()
-  const [email, setEmail] = useEmail()
   const [permission, setPermission] = useState(() => (canNotify() ? Notification.permission : 'denied'))
   return (
     <footer
@@ -110,15 +102,6 @@ function Footer() {
       <button type="button" className="link sm:ml-auto" onClick={toggleLang}>
         {t.otherLanguage}
       </button>
-      {email ? (
-        <button type="button" className="link" onClick={() => setEmail(() => '')}>
-          {t.signOut}
-        </button>
-      ) : (
-        <Link to="/login" className="link">
-          {t.signIn}
-        </Link>
-      )}
     </footer>
   )
 }
