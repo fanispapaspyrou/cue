@@ -1,14 +1,29 @@
 # cue
 
-Gathers everything about each AUEB course project from Moodle into one place.
-Phase 1: a fetch command that mirrors your own courses into a local `data/` folder.
+Gathers everything about each AUEB course project from Moodle into one clear page:
+instructions, deliverables, deadlines and what changed, each linked to its source.
+
+## Layout
+
+| Folder | What | Who |
+|---|---|---|
+| `backend/` | Python package `cue`: fetches Moodle, extracts projects with Claude. Later the FastAPI server. | backend |
+| `frontend/` | Web UI (React + Vite + Tailwind + TypeScript), Phase 4. | frontend |
+| `docs/SPEC.md` | The plan: goals, phases, decisions, acceptance tests. Read it first. | everyone |
+| `scripts/` | Repo-wide checks: `scripts/check.sh` runs every part's lint, types, tests and build. CI runs it on every push and PR. | everyone |
+
+## Quick start (backend)
 
 ```bash
+cd backend
 uv sync
-cp .env.example .env   # add your own Moodle mobile token
-uv run cue fetch       # courses you opened in the last 180 days
-scripts/check.sh       # lint, types, tests, build
+cp .env.example .env     # add your own MOODLE_TOKEN and ANTHROPIC_API_KEY
+uv run cue fetch         # mirror your courses into backend/data/
+uv run cue extract       # find this year's projects and deadlines (costs a little; --dry-run first)
 ```
 
-`data/` holds course materials and stays local: it is git-ignored and must never be committed
-or rehosted. Each collaborator uses their own token. See `docs/SPEC.md` for the plan.
+Details in [backend/README.md](backend/README.md). The frontend's data contract is in
+[frontend/README.md](frontend/README.md).
+
+`backend/data/` holds copyrighted course materials and your results. It is git-ignored and must
+never be committed or rehosted. Each collaborator uses their own tokens.

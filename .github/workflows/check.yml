@@ -9,4 +9,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
+        working-directory: backend
       - run: scripts/check.sh

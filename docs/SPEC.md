@@ -100,7 +100,7 @@ Out of scope for Phase 2: OCR for scans, change detection between runs (Phase 3)
 
 Pipeline: `sources -> text (cache) -> screen (cache) -> assemble (cache) -> verify -> extraction.json`.
 
-## Data layout (`data/`, git-ignored, never committed or rehosted)
+## Data layout (`backend/data/`, git-ignored, never committed or rehosted)
 ```
 data/
   fetch_log.json                       # list of runs: started, finished, counts, errors
@@ -120,6 +120,9 @@ data/
 
 ## Architecture decisions
 - Python 3.13+, uv, one package `cue` with a CLI entry point: fits the later FastAPI backend.
+- Repo layout (2026-12-03): `backend/` (Python package, data/, .env), `frontend/` (UI, built by a
+  second developer), `docs/`, and root `scripts/check.sh` that runs every part's checks (CI too).
+  The frontend's data contract (extraction.json shape) lives in `frontend/README.md`.
 - httpx (sync) for HTTP: timeouts and a clean testable client (respx for mocks).
 - JSON files, no database: enough for one user. Snapshots give history for Phase 3.
 - Moodle REST via POST to keep the token out of URLs in server logs and tracebacks.
