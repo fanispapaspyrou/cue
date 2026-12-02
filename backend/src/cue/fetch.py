@@ -82,8 +82,19 @@ class FetchReport:
 # ---------- helpers ----------
 
 
-def utc_stamp() -> str:
-    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+def utc_stamp(when: datetime | None = None) -> str:
+    return (when or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
+
+
+def unique_stamp(parent: Path, base: str | None = None, suffix: str = "") -> str:
+    """A UTC timestamp that will not overwrite an existing entry in `parent`."""
+    stamp = base or utc_stamp()
+    if not (parent / f"{stamp}{suffix}").exists():
+        return stamp
+    n = 1
+    while (parent / f"{stamp}_{n}{suffix}").exists():
+        n += 1
+    return f"{stamp}_{n}"
 
 
 def clean_text(text: str) -> str:
@@ -549,7 +560,8 @@ def _fetch_course(
                 )
     result.announcements = len(discussions)
 
-    snap = cdir / "snapshots" / run_ts
+    snap_ts = unique_stamp(cdir / "snapshots", run_ts)
+    snap = cdir / "snapshots" / snap_ts
     write_json(cdir / "course.json", course, token)
     for name, obj in {
         "contents": contents,
@@ -569,7 +581,7 @@ def _fetch_course(
         *refs_from_assignments(assignments),
         *refs_from_discussions(discussions),
     ]
-    sync_files(client, cdir, refs, run_ts, result, log)
+    sync_files(client, cdir, refs, snap_ts, result, log)
 
 
 def _finish(report: FetchReport, data_dir: Path, token: str) -> FetchReport:

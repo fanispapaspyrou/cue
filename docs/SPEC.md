@@ -15,7 +15,7 @@ deliverables, deadlines that update automatically, a log of what changed, and a 
 fetch course data → extract project facts → detect changes → show one page per project
 → "Download .md" for an AI assistant.
 
-## Phase 1 scope (this milestone): fetch only
+## Phase 1 scope (done 2026-12-02): fetch only
 In scope:
 - `uv run cue fetch` reads `.env` (MOODLE_URL, MOODLE_TOKEN), calls site info, lists courses.
 - Course filter: courses the user accessed in the last 180 days (`--since-days N`), or `--all`,
@@ -100,6 +100,64 @@ Out of scope for Phase 2: OCR for scans, change detection between runs (Phase 3)
 
 Pipeline: `sources -> text (cache) -> screen (cache) -> assemble (cache) -> verify -> extraction.json`.
 
+## Phase 3 scope (planned 2026-12-03): change detection and automatic updates
+Goal: cue notices by itself when something changes on Moodle, updates only what changed, and
+says in one plain list what is new: "new announcement", "brief replaced", "deadline moved".
+
+Checked live (2026-12-03): the token may call `core_course_get_updates_since`. One request per
+course returns what changed since a time: new forum discussions (with ids), changed files
+(`contentfiles`) and edited activities (`configuration`). It does not report section summaries.
+
+In scope:
+1. **Raw changes (no Claude).** After each fetch, compare the newest snapshot with the previous
+   one plus the file manifest. Events: file added / replaced (old copy in `files/.history/`) /
+   removed; announcement new / edited / new reply / removed; activity added / removed / renamed /
+   hidden; section or activity description changed; assignment new / due date changed; new
+   calendar event. Each event uses the Phase 2 source ids (`file:…`, `post:…`) and Moodle URLs.
+2. **Project changes (from Phase 2 output).** Compare the previous and new `extraction.json`:
+   project added / removed; deadline added, moved (old and new date), status changed (e.g.
+   tentative to confirmed); deliverable or rule added / removed. Only structured fields count,
+   so Claude rewording a sentence is not a change. To keep identities stable, stage 2 gets the
+   previous project titles and reuses them for the same work. Every finished extraction is kept
+   in `extractions/<timestamp>.json`; `extraction.json` stays the latest.
+3. **Change log.** `courses/<id>-<short>/changes.json`: append-only, newest first, each event with
+   a stable id (so re-running never duplicates), detected time, kind, title, source, before/after.
+4. **`cue check`** (the cheap poll): per course, ask `core_course_get_updates_since` since the
+   last successful fetch. Nothing changed: stop (about 5 requests in total). Something changed:
+   fetch those courses, extract them, compute changes, print a short summary. Once a day it does
+   a full fetch anyway, because section summaries are not covered. If the function is ever
+   refused, fall back to a full `cue fetch` (about 18 requests when nothing changed).
+5. **Cost guard.** Before extracting, `cue check` estimates the Claude cost (the dry-run logic)
+   and skips extraction above `--max-cost` (default $0.50), reporting it instead.
+6. **`cue changes`** prints the log in plain language (`--since 7d`, `--course ID`).
+7. **Running by itself (macOS).** `cue schedule install --every 60` writes a launchd agent that
+   runs `cue check` every 60 minutes while the Mac is on; `cue schedule uninstall` removes it.
+   Logs go to `data/logs/`. `--notify` shows a macOS notification when something changed.
+   No new external service. On a server (Phase 5) the same `cue check` runs from cron.
+
+Out of scope for Phase 3: showing changes in a UI (Phase 4), email or push alerts and e-class
+(Phase 5), a "seen" state per student (Phase 4/5).
+
+Pipeline: `check -> (changed?) fetch -> raw changes -> extract -> project changes -> changes.json`.
+
+How we'll verify:
+- Unit tests (no network): pairs of made-up snapshots produce each raw change kind; pairs of
+  extractions produce "deadline moved" and "project added", and ignore pure rewording; running
+  the diff twice adds no duplicate events; `cue check` with a mocked "no updates" answer makes no
+  fetch and no Claude call; the cost guard stops an expensive extraction.
+- Live: the acceptance test below.
+
+## Acceptance test (Phase 3)
+1. `uv run cue check` with nothing new on Moodle: exit 0, "no changes", about 5 Moodle requests,
+   no download, 0 Claude calls.
+2. Replay on a copy of `data/`: remove the newest announcement from the previous snapshot and move
+   one deadline in the previous extraction; `cue check --full --data-dir <copy>` reports exactly
+   "new announcement" and "deadline moved" with the right sources, and a second run adds nothing.
+3. `uv run cue changes --since 30d` prints the events in plain language.
+4. `cue schedule install --every 60` creates the launchd agent (`launchctl list` shows it), the
+   first scheduled run writes a log in `data/logs/`, and `cue schedule uninstall` removes it.
+5. `scripts/check.sh` passes.
+
 ## Data layout (`backend/data/`, git-ignored, never committed or rehosted)
 ```
 data/
@@ -133,8 +191,7 @@ data/
 
 ## Later phases (planned, not built)
 2. **Extraction**: see "Phase 2 scope" above.
-3. **Change detection**: diff consecutive snapshots + file manifest → `changes.json` per course
-   (new or changed files, moved due dates, new announcements).
+3. **Change detection**: see "Phase 3 scope" above.
 4. **Web UI**: FastAPI + React. Project list, then one page per project (instructions, deadlines
    with sources, change log, Download .md). Playwright e2e is added here.
 5. **Multi-user**: @aueb.gr magic link, course selection, shared per-course fetching (fetched once,

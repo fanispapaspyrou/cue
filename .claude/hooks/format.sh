@@ -9,7 +9,7 @@ case "$file" in
   *) exit 0 ;;
 esac
 [ -f "$file" ] || exit 0
-cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}" || exit 0
+cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}/backend" || exit 0
 uv run --frozen -q ruff check --fix -q "$file" >/dev/null 2>&1
 uv run --frozen -q ruff format -q "$file" >/dev/null 2>&1
 exit 0

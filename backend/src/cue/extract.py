@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -21,7 +21,7 @@ from typing import Any, Literal, Protocol, TypeVar
 from anthropic.types.beta import BetaOutputConfigParam
 from pydantic import BaseModel, ValidationError
 
-from cue.fetch import read_json, write_json
+from cue.fetch import read_json, unique_stamp, utc_stamp, write_json
 from cue.sources import ATHENS, CourseSources, Source, academic_year, collect
 
 SCREEN_MODEL = "claude-haiku-5-5"
@@ -571,6 +571,70 @@ def _screen_all(
         pool.shutdown(wait=False, cancel_futures=True)
 
 
+def with_previous_titles(prompt: str, titles: Sequence[str]) -> str:
+    """Ask stage 2 to reuse existing project titles for the same work so diffs stay stable."""
+    clean = [t.strip() for t in titles if t and t.strip()]
+    if not clean:
+        return prompt
+    lines = [
+        "Previous project titles for this course (reuse the exact same title when referring to "
+        "the same work so changes can be tracked; only invent a new title for genuinely new work):",
+        *(f"- {t}" for t in clean),
+    ]
+    return prompt + "\n\n" + "\n".join(lines)
+
+
+def previous_extraction(cdir: Path) -> dict[str, Any] | None:
+    """Most recent finished (error-free) extraction for a course, if any."""
+    current: Any = read_json(cdir / "extraction.json", None)
+    if isinstance(current, dict) and not current.get("errors") and "projects" in current:
+        return current
+    hist_dir = cdir / "extractions"
+    if hist_dir.is_dir():
+        for path in sorted(hist_dir.glob("*.json"), reverse=True):
+            data: Any = read_json(path, None)
+            if isinstance(data, dict) and not data.get("errors") and "projects" in data:
+                return data
+    return None
+
+
+def previous_project_titles(cdir: Path) -> list[str]:
+    prev = previous_extraction(cdir)
+    if not prev:
+        return []
+    return [str(p["title"]) for p in prev.get("projects", []) if p.get("title")]
+
+
+def estimate_cost(exts: Sequence[CourseExtraction]) -> float:
+    """Estimated USD cost for a set of dry-run CourseExtractions."""
+    cost = 0.0
+    for e in exts:
+        for _src, tokens in e.estimates:
+            cost += price(SCREEN_MODEL, tokens, tokens // 20)
+        if e.needs_assemble:
+            cost += STAGE2_ESTIMATE
+    return cost
+
+
+def _needs_stage2_from_cache(
+    cs: CourseSources, year: str, screen: list[Source], cache: Path
+) -> bool:
+    """When all stage 1 notes are cached, check whether the stage 2 result is also cached."""
+    tmp = CourseExtraction(course=cs, year=year)
+    for s in screen:
+        notes = load_cached(cache / "notes" / f"{screen_key(year, cs, s)}.json", SourceNotes)
+        if notes is None:
+            return True
+        tmp.results.append(SourceResult(s, "cached", notes, current=year))
+    tmp.results.sort(key=lambda r: r.source.id)
+    prompt = assemble_prompt(tmp)
+    if not prompt:
+        return False
+    system = ASSEMBLE_SYSTEM.format(year=year)
+    key = _key("assemble", PROMPT_VERSION, ASSEMBLE_MODEL, system, prompt)
+    return not (cache / "projects" / f"{key}.json").is_file()
+
+
 def extract_course(
     cdir: Path,
     llm: LLM | None,
@@ -606,13 +670,14 @@ def extract_course(
                 tokens = int(len(screen_prompt(cs, s)) / CHARS_PER_TOKEN) + 700
                 ext.estimates.append((s, tokens))
                 ext.estimate_tokens += tokens
-        # Stage 2 can be due even with stage 1 cached (it failed before, or the prompt changed).
+        # Stage 2 can be due even with stage 1 cached (it failed before, a source vanished, etc.).
         previous = read_json(cdir / "extraction.json", {})
         ext.needs_assemble = bool(
             ext.estimates
             or force
             or previous.get("errors")
             or previous.get("prompt_version") != PROMPT_VERSION
+            or _needs_stage2_from_cache(cs, year, screen, cache)
         )
         return ext
 
@@ -633,11 +698,12 @@ def extract_course(
             ext.assemble_cached = True
         else:
             progress("  assembling projects...")
+            user_prompt = with_previous_titles(prompt, previous_project_titles(cdir))
             try:
                 result, usage = llm.parse(
                     model=ASSEMBLE_MODEL,
                     system=system,
-                    user=prompt,
+                    user=user_prompt,
                     schema=CourseProjects,
                     effort="high",
                 )
@@ -671,6 +737,16 @@ def _facts_out(r: SourceResult) -> list[dict[str, Any]]:
     return out
 
 
+def _stamp_from_iso(iso: str, fallback: datetime) -> str:
+    try:
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return utc_stamp(dt.astimezone(UTC))
+    except ValueError:
+        return utc_stamp(fallback)
+
+
 def write_extraction(cdir: Path, ext: CourseExtraction, now: datetime) -> None:
     cs = ext.course
     sources = []
@@ -693,22 +769,35 @@ def write_extraction(cdir: Path, ext: CourseExtraction, now: datetime) -> None:
                 "note": r.error,
             }
         )
-    write_json(
-        cdir / "extraction.json",
-        {
-            "course": {"id": cs.course_id, "shortname": cs.shortname, "fullname": cs.fullname},
-            "generated": now.isoformat(timespec="seconds"),
-            "academic_year": ext.year,
-            "models": {"screen": SCREEN_MODEL, "assemble": ASSEMBLE_MODEL},
-            "prompt_version": PROMPT_VERSION,
-            "projects": ext.projects,
-            "open_questions": ext.open_questions,
-            "quotes": {"checked": ext.quotes_checked, "unverified": ext.quotes_failed},
-            "errors": ext.errors,  # non-empty: projects are missing or incomplete
-            "sources": sources,
-        },
-        "",
-    )
+    payload = {
+        "course": {"id": cs.course_id, "shortname": cs.shortname, "fullname": cs.fullname},
+        "generated": now.isoformat(timespec="seconds"),
+        "academic_year": ext.year,
+        "models": {"screen": SCREEN_MODEL, "assemble": ASSEMBLE_MODEL},
+        "prompt_version": PROMPT_VERSION,
+        "projects": ext.projects,
+        "open_questions": ext.open_questions,
+        "quotes": {"checked": ext.quotes_checked, "unverified": ext.quotes_failed},
+        "errors": ext.errors,  # non-empty: projects are missing or incomplete
+        "sources": sources,
+    }
+    hist_dir = cdir / "extractions"
+    # Preserve a pre-Phase-3 extraction.json in extractions/ before overwriting it.
+    existing: Any = read_json(cdir / "extraction.json", None)
+    if (
+        isinstance(existing, dict)
+        and not existing.get("errors")
+        and "projects" in existing
+        and (not hist_dir.is_dir() or not any(hist_dir.glob("*.json")))
+    ):
+        old_stamp = unique_stamp(
+            hist_dir, _stamp_from_iso(str(existing.get("generated", "")), now), ".json"
+        )
+        write_json(hist_dir / f"{old_stamp}.json", existing, "")
+    write_json(cdir / "extraction.json", payload, "")
+    if not ext.errors:
+        stamp = unique_stamp(hist_dir, utc_stamp(now), ".json")
+        write_json(hist_dir / f"{stamp}.json", payload, "")
 
 
 def course_dirs(data_dir: Path, course_ids: tuple[int, ...] = ()) -> list[Path]:

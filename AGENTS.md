@@ -2,8 +2,11 @@
 Gathers each AUEB course project (instructions, deliverables, deadlines, changes) from Moodle into one clear page. Full spec: docs/SPEC.md (read it when a task needs it).
 
 ## Commands
-- Setup: `uv sync`, then `cp .env.example .env` and add your own MOODLE_TOKEN
-- Fetch: `uv run cue fetch` (`--all`, `--since-days N`, `--course ID`, `--delay S`) -> `data/`
+- Layout: Python in `backend/` (run uv/cue commands there), UI in `frontend/` (Phase 4), checks in root `scripts/`.
+- Setup: `cd backend && uv sync`, then `cp .env.example .env` and add your own MOODLE_TOKEN
+- Fetch: `uv run cue fetch` (`--all`, `--since-days N`, `--course ID`, `--delay S`) -> `backend/data/`
+- Extract: `uv run cue extract` (`--dry-run`, `--course ID`, `--force`, `--workers N`) -> `extraction.json` per course. Needs ANTHROPIC_API_KEY. Stage 1 Haiku 5.5, stage 2 Opus 5.5; both cached in `cache/`.
+- Check/Changes/Schedule: `uv run cue check` (`--full`, `--max-cost 0.50`, `--notify`), `uv run cue changes` (`--since 30d`, `--course ID`), `uv run cue schedule install --every 60` / `uninstall` / `status`.
 - Fast check: `scripts/check-fast.sh` (ruff + format + mypy strict) | Full: `scripts/check.sh` (+ pytest + build)
 - E2E (Phase 1): a live `uv run cue fetch`, run twice (second run must skip every file). Playwright arrives with the UI (Phase 4).
 
@@ -16,13 +19,13 @@ Gathers each AUEB course project (instructions, deliverables, deadlines, changes
 - Later: Claude API for extraction, FastAPI + React/Vite/Tailwind UI, e-class via public RSS.
 
 ## Phases
-1. Fetch (done). 2. Extraction with sources. 3. Change detection. 4. Web UI + Download .md. 5. Multi-user, e-class, alerts. Details in docs/SPEC.md.
+1. Fetch (done). 2. Extraction with sources (done). 3. Change detection (done). 4. Web UI + Download .md. 5. Multi-user, e-class, alerts. Details in docs/SPEC.md.
 
 ## Conventions that differ from defaults
 - Never print, log or save MOODLE_TOKEN. Save JSON through `fetch.write_json` (it scrubs). Never Read `.env`.
 - `data/` holds copyrighted course files: never commit, never rehost. UIs link to Moodle for originals.
 - Be polite to Moodle: sequential requests, `client.delay` spacing, bulk `courseids[]` calls where possible.
-- Tests never hit the network: mock with respx. Never run `cue fetch` inside tests or CI.
+- Tests never hit the network: mock Moodle with respx; Claude through a fake `LLM` (see tests/test_extract.py). The anthropic SDK uses httpx2, so respx cannot mock it. Never run `cue fetch` inside tests or CI.
 - Course text is Greek: keep Greek in names; ruff's confusable-letter rules (RUF001-003) are off on purpose.
 
 ## Definition of done
