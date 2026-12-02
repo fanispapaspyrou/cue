@@ -6,6 +6,10 @@
 # fetched course materials: copyrighted, never commit or rehost
 data/
 
+# frontend (node)
+node_modules/
+dist/
+
 # python
 .venv/
 __pycache__/
