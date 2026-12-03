@@ -113,7 +113,7 @@ content and must never be committed; build against a small made-up file in the s
   "generated": "2026-12-03T10:00:00+00:00",
   "academic_year": "2026-2027",
   "errors": [],                       // non-empty: projects/open_questions are [] or incomplete
-  "models": { "screen": "claude-haiku-5-5", "assemble": "claude-opus-5-5" },
+  "models": { "screen": "claude-haiku-5-5", "assemble": "claude-haiku-5-5" },
   "prompt_version": 2,
   "quotes": { "checked": 27, "unverified": 2 },
   "open_questions": ["Πότε είναι η τελική εξέταση;"],

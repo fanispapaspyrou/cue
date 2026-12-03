@@ -210,11 +210,11 @@ def test_check_cost_guard_skips_expensive_extraction(tmp_path: Path) -> None:
     )
     llm = FakeLLM()
 
-    # Stage 2 alone (Opus, ~8K output tokens) costs over $0.05: max_cost=0.05 must block it.
-    report = _run_check(moodle, tmp_path, llm, max_cost=0.05)
+    # Stage 2 alone (Haiku, ~30K output tokens) costs over $0.01: max_cost=0.01 must block it.
+    report = _run_check(moodle, tmp_path, llm, max_cost=0.01)
     assert llm.calls == []
     assert report.extraction_skipped_reason
-    assert report.estimated_cost > 0.05
+    assert report.estimated_cost > 0.01
     # Raw change was still detected and recorded.
     assert any(ev.kind == "announcement_new" for _, ev in report.all_new_events)
 
@@ -333,7 +333,7 @@ def test_postponed_extraction_runs_on_a_later_quiet_check(tmp_path: Path) -> Non
             "numreplies": 0,
         }
     )
-    first = _run_check(moodle, tmp_path, FakeLLM(), max_cost=0.05)
+    first = _run_check(moodle, tmp_path, FakeLLM(), max_cost=0.01)
     assert first.pending_extract == [2]
     state = json.loads((tmp_path / "check_state.json").read_text(encoding="utf-8"))
     assert state["pending_extract"] == [2]

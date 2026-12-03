@@ -92,7 +92,7 @@ In scope:
    read from the environment, `.env` or an `ant auth login` profile and never printed or saved.
 
 Models (decided 2026-12-02): stage 1 `claude-haiku-5-5` (cheap, reads every source),
-stage 2 `claude-opus-5-5`. First full run (2026-12-03): 146 calls, 1.32M input + 107K output tokens, $1.29;
+stage 2 `claude-opus-5-5` until 2026-12-04, then `claude-haiku-5-5` (see "Stage 2 on Haiku" below). First full run (2026-12-03): 146 calls, 1.32M input + 107K output tokens, $1.29;
 a second run made 0 calls. Later runs only pay for new or changed sources.
 Key: `ANTHROPIC_API_KEY` in `.env` (or the environment).
 
@@ -131,8 +131,38 @@ How it is enforced:
   project (required), MarkIntro group project (optional), InfIntro semester project (required);
   drop Math I Excel/MATLAB sheets, πρόοδος and "εργασίες στο σπίτι", the InfIntro Ηλεκτρονική
   Υποστήριξη / Unix part, and every exam.
-- Models unchanged: Haiku 5.5 screens, Opus 5.5 decides (it is stronger than Sonnet 5.5). Stage 1
-  moves to Sonnet only if `cue eval` shows Haiku missing a real project.
+- Models: Haiku 5.5 screens. Stage 2 was Opus 5.5 until prompt version 3 (below) moved it to
+  Haiku 5.5. Stage 1 moves to Sonnet only if `cue eval` shows Haiku missing a real project.
+
+## Stage 2 on Haiku (decided 2026-12-04, prompt version 3)
+Opus cost about $0.45 per course rebuild (~$20/month for five courses, far more for a
+department). Tested on the five courses with cached stage 1 notes (scripts outside the repo):
+- Haiku 5.5, effort high, version 2 prompt: same projects, titles and deadlines as Opus in four of
+  five courses, ~$0.015 per course, but small rules dropped (no-email rule, filename pattern,
+  forbidden topics, citation rule).
+- Effort xhigh: most rules back, ~$0.027 per course, but up to 52K output tokens.
+- "Keep every requirement as its own item": every rule back, but items split into ~40 per
+  project, 2 unverified quotes, two courses cut off at 64K tokens. Rejected.
+- Chosen: effort high plus a gentler rule ("keep the specific rules a student could lose marks
+  over ... one item per rule ... about as long as the brief's own list"): ManIntro and MarkIntro
+  match or beat Opus, ~$0.016 per course, 13K-36K output tokens. Still misses some small rules
+  (InfIntro's filename pattern in one run) and 0-2 quotes per run fail verification (flagged).
+- Also: `max_tokens` is 64K; the
+  cost estimate assumes 30K output tokens; server-side refusal fallback stays for Opus/Sonnet
+  only (Haiku has none).
+- **Missed hand-ins** (`extract.missed_handins`, free): a verified stage 1 `handin` fact in a
+  current, relevant source that no kept project cites (verified or not), whose words do not
+  name a kept project, and that no rejection settles (`old`, `assessment`, `not_yet`,
+  `practice`) is saved as `possible_handins`: one per source, `id` hashed from the source id
+  alone so a hide survives a new stage 1 run. `cue extract` prints the id. The InfIntro Unix
+  exercise label stays `drop` (it was a real hand-in, but a past one): if it shows as a
+  question, hide its id.
+  `cue serve` and `cue publish` turn each into an open question ("Μήπως παραδίδεται και αυτό;
+  ..."), never a project; `cue hide <id>` drops one. No database change: it rides in
+  `open_questions`.
+- Rebuilds stay incremental: the stage 2 prompt holds only relevant sources and sources with
+  hand-in words, and its answer is cached by the exact prompt, so a change to an irrelevant
+  source costs one cheap stage 1 call and no stage 2 call.
 
 **Linked pages (fetch).** Teachers sometimes put tasks on a page the course links to (InfIntro's
 "Περιεχόμενα οπτικού υλικού" on prometheus.dmst.aueb.gr). `cue fetch` follows links found in
@@ -147,7 +177,7 @@ same host check; a bad URL or header on one link is counted as failed, never fai
 **Side effects.** Change detection skips a diff when `prompt_version` differs (a rule change is not a
 course change, so v1 -> v2 does not report dropped exams as "project removed"). The `--max-cost`
 estimate for stage 2 is sized from the real prompt (cached notes plus unscreened sources with
-hand-in words, Opus price, ~8K output tokens) instead of a flat $0.15.
+hand-in words, stage 2 model price, ~30K output tokens since version 3) instead of a flat $0.15.
 
 Result 2026-12-03: `cue eval` went from 0/12 to 11/12 (live run, $2.34). Every false positive is
 gone and the three real projects are kept with the right obligation. The one failure, InfIntro

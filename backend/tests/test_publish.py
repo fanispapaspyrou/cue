@@ -859,8 +859,34 @@ def test_hide_ignores_empty_ids_and_warns_about_unknown_ones(
     assert hidden_projects(tmp_path) == set()  # a hand-edited empty id hides nothing
     assert main(["hide", "", "nope123", "--data-dir", str(tmp_path)]) == 0
     out = capsys.readouterr()
-    assert "no current project has id 'nope123'" in out.err
+    assert "no current project or question has id 'nope123'" in out.err
     assert hidden_projects(tmp_path) == {"nope123"}
     changes_ids = [c["id"] for c in build_publish_payload(tmp_path).changes]
     assert build_publish_payload(tmp_path).projects  # nothing real was hidden
     assert changes_ids == [c["id"] for c in build_publish_payload(tmp_path).changes]
+
+
+def test_possible_handins_become_open_questions_unless_hidden(tmp_path: Path) -> None:
+    from cue.fetch import set_hidden
+
+    cdir = _course_dir(tmp_path)
+    ref = {"source_id": "link:x", "page": 1, "quote": "Στείλτε μου", "verified": True}
+    ref["title"] = "IntroCS-001.txt"
+    ext = {
+        **_base_extraction(),
+        "open_questions": ["Πότε είναι η εξέταση;"],
+        "possible_handins": [
+            {"id": "abc123def456", "text": "Email τα αποτελέσματα", "sources": [ref]}
+        ],
+    }
+    write(cdir / "extraction.json", ext)
+    local = TestClient(create_app(tmp_path, allowed_hosts=["testserver"]))
+    course = local.get("/api/courses").json()[0]
+    assert "possible_handins" not in course
+    assert course["open_questions"] == [
+        "Πότε είναι η εξέταση;",
+        "Μήπως παραδίδεται και αυτό; Email τα αποτελέσματα (πηγή: IntroCS-001.txt)",
+    ]
+    assert build_publish_payload(tmp_path).courses[0]["open_questions"] == course["open_questions"]
+    set_hidden(tmp_path, ["abc123def456"], hide=True)
+    assert local.get("/api/courses").json()[0]["open_questions"] == ["Πότε είναι η εξέταση;"]
