@@ -401,7 +401,7 @@ data/
    university projects, important events in Athens, and hackathons. Each announces new items and
    lets students find a team or people to go with. A calendar shows all three together. Reading needs no
    login; joining a team does. Still missing: FastAPI, showing the change log (the backend writes `changes.json` since Phase 3),
-   a source for events and hackathons, real sign-in (the login page takes an aueb.gr email but does not check it yet) and shared teams (both Phase 5), and push
+   a source for events and hackathons, shared teams (Phase 5b), and push
    notifications when cue is closed.
 5. **Multi-user**: 5a (hosted data and @aueb.gr sign-in) is planned above. 5b: course selection, shared per-course fetching (fetched once,
    not per student), e-class via public announcement RSS
@@ -434,7 +434,7 @@ data/
   `section/filename`, sanitized, and a module-id suffix is added on collision.
 
 ## Milestones
-1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web app on real backend data (built and merged 2026-12-03, deployed on Vercel without data; live acceptance steps 3-5 still open). 5a. Hosted data + @aueb.gr sign-in (built 2026-12-03; Supabase setup and live acceptance steps open). 5b. Teams, course selection, e-class, alerts.
+1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web app on real backend data (built and merged 2026-12-03, deployed on Vercel without data; live acceptance steps 3-5 still open). 5a. Hosted data + @aueb.gr sign-in (built 2026-12-03; Supabase set up and sign-in tested live on the PR preview 2026-12-03; acceptance step 4, `cue check --publish`, still open). 5b. Teams, course selection, e-class, alerts.
 
 ## Acceptance test (Phase 1)
 1. With a valid `.env`, run `uv run cue fetch`.
