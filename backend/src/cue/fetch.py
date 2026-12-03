@@ -60,7 +60,9 @@ class CourseResult:
     bytes_downloaded: int = 0
     assignments: list[dict[str, Any]] = field(default_factory=list)
     announcements: int = 0
-    errors: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # the course itself could not be fetched
+    file_errors: list[str] = field(default_factory=list)  # single files that failed to download
+    snapshot: str = ""  # name of the snapshot this run wrote ("" when none)
 
 
 @dataclass
@@ -82,8 +84,19 @@ class FetchReport:
 # ---------- helpers ----------
 
 
-def utc_stamp() -> str:
-    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+def utc_stamp(when: datetime | None = None) -> str:
+    return (when or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
+
+
+def unique_stamp(parent: Path, base: str | None = None, suffix: str = "") -> str:
+    """A UTC timestamp that will not overwrite an existing entry in `parent`."""
+    stamp = base or utc_stamp()
+    if not (parent / f"{stamp}{suffix}").exists():
+        return stamp
+    n = 1
+    while (parent / f"{stamp}_{n}{suffix}").exists():
+        n += 1
+    return f"{stamp}_{n}"
 
 
 def clean_text(text: str) -> str:
@@ -343,7 +356,7 @@ def sync_files(
             incoming.unlink(missing_ok=True)
             message = client.redact(f"{type(exc).__name__}: {exc}")
             result.failed += 1
-            result.errors.append(f"{path}: {message}")
+            result.file_errors.append(f"{path}: {message}")
             log(f"    ! {path}: {message}")
             continue
         if ref.filesize and size != ref.filesize:
@@ -403,7 +416,9 @@ def fetch(
     include_all: bool = False,
     course_ids: Iterable[int] = (),
     log: Log = print,
+    on_course: Callable[[CourseResult], object] | None = None,
 ) -> FetchReport:
+    """Mirror the selected courses. `on_course` runs after each course, before the next one."""
     run_ts = utc_stamp()
     report = FetchReport(started=datetime.now(UTC).isoformat(timespec="seconds"))
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -498,6 +513,8 @@ def fetch(
             message = client.redact(f"{type(exc).__name__}: {exc}")
             result.errors.append(message)
             log(f"  ! {message}")
+        if on_course is not None:
+            on_course(result)
 
     report.requests = client.request_count
     return _finish(report, data_dir, token)
@@ -549,7 +566,8 @@ def _fetch_course(
                 )
     result.announcements = len(discussions)
 
-    snap = cdir / "snapshots" / run_ts
+    snap_ts = unique_stamp(cdir / "snapshots", run_ts)
+    snap = cdir / "snapshots" / snap_ts
     write_json(cdir / "course.json", course, token)
     for name, obj in {
         "contents": contents,
@@ -563,13 +581,14 @@ def _fetch_course(
         "calendar": calendar,
     }.items():
         write_json(snap / f"{name}.json", obj, token)
+    result.snapshot = snap_ts
 
     refs = [
         *refs_from_contents(contents),
         *refs_from_assignments(assignments),
         *refs_from_discussions(discussions),
     ]
-    sync_files(client, cdir, refs, run_ts, result, log)
+    sync_files(client, cdir, refs, snap_ts, result, log)
 
 
 def _finish(report: FetchReport, data_dir: Path, token: str) -> FetchReport:
@@ -591,6 +610,7 @@ def _finish(report: FetchReport, data_dir: Path, token: str) -> FetchReport:
                     "skipped": c.skipped,
                     "failed": c.failed,
                     "errors": c.errors,
+                    "file_errors": c.file_errors,
                 }
                 for c in report.courses
             ],

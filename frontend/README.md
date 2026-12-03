@@ -69,7 +69,7 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 | Login | Only needed to join or start a team. Takes an aueb.gr email and remembers it in this browser (`src/session.ts`). **It protects nothing**: the address is not checked, and the page says so | A server that emails a sign-in link, and checks the session on every API call |
 | Delete account | Deletes your email, name, contact and teams from this browser, the only place they are (`src/session.ts`) | `DELETE /api/me`, called first, once the server has accounts |
 | Announcements | "New" marks, and notifications while cue is open. Every 5 minutes it re-reads the backend's files, not Moodle: nothing new appears until `cue fetch` and `cue extract` run again | Scheduled runs, and web push for when cue is closed |
-| Change log | Not built | Phase 3 `changes.json` |
+| Change log | Not shown yet. The backend writes it since Phase 3 (shape below) | Vite or FastAPI serving each course's `changes.json` |
 
 ## Proposed API (to agree)
 
@@ -141,5 +141,32 @@ content and must never be committed; build against a small made-up file in the s
 `source_id` prefixes: `file:<path>` (a file), `post:<id>` (an announcement), `assign:<id>`
 (a Moodle assignment), `page:<cmid>` (a Moodle page), `course:page` (the course page text).
 Entries of the top-level `sources[]` list use the key `id` for the same value.
+
+## Change log (`changes.json`, Phase 3)
+
+One file per course next to `extraction.json`, written by `cue check`, `cue fetch` and `cue extract`.
+Newest first, never rewritten, and an event never repeats.
+
+```jsonc
+{
+  "course": { "id": 47, "shortname": "InfIntro", "fullname": "…" },
+  "events": [
+    {
+      "id": "3f9c0a1b2c3d4e5f",          // stable: use it for "seen" and "New"
+      "detected": "2026-12-03T10:00:00+00:00",
+      "category": "project",              // "project" (from extraction) | "raw" (Moodle itself)
+      "kind": "deadline_moved",           // full list: KIND_LABELS in backend/src/cue/changes.py
+      "title": "Εργασία Εξαμήνου: Παράδοση",          // project: deadline
+      "summary": "2026-12-15T23:59 -> 2026-12-20T23:59",
+      "source": { "source_id": "post:501", "title": "…", "url": "https://edu.dmst.aueb.gr/…" },
+      "before": "2026-12-15T23:59",       // shape depends on kind; null when not relevant
+      "after": "2026-12-20T23:59"
+    }
+  ]
+}
+```
+
+Students mostly care about `category: "project"` events; `raw` ones (new file, activity renamed)
+are useful in a per-course "what changed on Moodle" list.
 
 Text is mostly Greek: pick fonts with full Greek support.

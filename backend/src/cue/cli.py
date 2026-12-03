@@ -1,30 +1,40 @@
-"""Command line entry point: `cue fetch` and `cue extract`."""
+"""Command line entry point: fetch, extract, check, changes, schedule."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from cue.config import ConfigError, load_config
+from cue.changes import (
+    format_event,
+    load_changes,
+    parse_since,
+    record_project_changes,
+    record_raw_changes,
+)
+from cue.check import DEFAULT_MAX_COST, CheckReport, check, clear_pending, mark_pending
+from cue.config import ConfigError, load_config, parse_env_file
 from cue.extract import (
     LLM,
     SCREEN_MODEL,
-    STAGE2_ESTIMATE,
     AnthropicLLM,
     CourseExtraction,
     FatalExtractError,
     Usage,
     course_dirs,
+    estimate_cost,
     extract_course,
     log_run,
-    price,
+    previous_extraction,
 )
-from cue.fetch import FetchReport, fetch
+from cue.fetch import CourseResult, FetchReport, fetch
 from cue.moodle import InvalidTokenError, MoodleClient, MoodleError
+from cue.schedule import ScheduleError, install_schedule, schedule_status, uninstall_schedule
 
 ATHENS = ZoneInfo("Europe/Athens")
 EXIT_OK, EXIT_PARTIAL, EXIT_FATAL = 0, 1, 2
@@ -66,6 +76,8 @@ def print_summary(report: FetchReport) -> None:
             print(f"    assignment: {a.get('name')}  ->  due {fmt_time(a.get('duedate'))}")
         for err in c.errors:
             print(f"    error: {err}")
+        for err in c.file_errors:
+            print(f"    file failed: {err}")
     print(
         f"\nFiles total: {total['downloaded']} new, {total['updated']} updated, "
         f"{total['skipped']} unchanged, {total['failed']} failed "
@@ -87,14 +99,30 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         print(f"Config error: {exc}", file=sys.stderr)
         return EXIT_FATAL
     client = MoodleClient(config.moodle_url, config.moodle_token, delay=args.delay)
+    data_dir = Path(args.data_dir) if args.data_dir else config.data_dir
+    changed: dict[str, int] = {}
+
+    def log_changes(result: CourseResult) -> None:
+        if not result.snapshot or result.errors:
+            return  # the course failed: nothing new to compare or extract
+        # The next `cue check` extracts it even if Moodle reports nothing new by then.
+        mark_pending(data_dir, [result.id])
+        # Every fetch logs what changed, so a later `cue check` never compares past it.
+        events = record_raw_changes(
+            result.dir, moodle_url=client.base_url, token=config.moodle_token
+        )
+        if events:
+            changed[result.shortname] = len(events)
+
     try:
         report = fetch(
             client,
-            Path(args.data_dir) if args.data_dir else config.data_dir,
+            data_dir,
             token=config.moodle_token,
             since_days=args.since_days,
             include_all=args.all,
             course_ids=args.course or (),
+            on_course=log_changes,
         )
     except InvalidTokenError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -108,7 +136,10 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     finally:
         client.close()
     print_summary(report)
-    return EXIT_PARTIAL if report.has_errors else EXIT_OK
+    for shortname, count in changed.items():
+        print(f"{shortname}: {count} change(s) logged (see `cue changes`)")
+    file_failed = any(c.file_errors for c in report.courses)
+    return EXIT_PARTIAL if report.has_errors or file_failed else EXIT_OK
 
 
 def _ref(ref: dict[str, Any]) -> str:
@@ -151,7 +182,6 @@ def print_extraction(ext: CourseExtraction) -> None:
 
 def print_dry_run(exts: list[CourseExtraction]) -> None:
     print("\nDry run (no API calls):")
-    cost = 0.0
     for e in exts:
         print(
             f"\n  {e.course.shortname}: {e.screen_count} sources to screen, "
@@ -161,10 +191,9 @@ def print_dry_run(exts: list[CourseExtraction]) -> None:
             print(f"    {r.status:9} {r.source.id}" + (f"  ({r.error})" if r.error else ""))
         for src, tokens in e.estimates:
             print(f"    screen    {src.id}  ~{tokens:,} tokens")
-            cost += price(SCREEN_MODEL, tokens, tokens // 20)  # priced per request
         if e.needs_assemble:
             print("    assemble  project list (Opus)")
-            cost += STAGE2_ESTIMATE  # the course's project list is rebuilt
+    cost = estimate_cost(exts)
     print(f"\nEstimated cost: ~${cost:.2f} (stage 1 on {SCREEN_MODEL}, stage 2 on Opus)")
 
 
@@ -185,7 +214,8 @@ def cmd_extract(args: argparse.Namespace) -> int:
     try:
         for cdir in dirs:
             print(f"{cdir.name}: extracting...", flush=True)
-            extract_course(
+            before = None if args.dry_run else previous_extraction(cdir)
+            ext = extract_course(
                 cdir,
                 llm,
                 moodle_url=config.moodle_url,
@@ -194,6 +224,12 @@ def cmd_extract(args: argparse.Namespace) -> int:
                 progress=lambda msg: print(msg, flush=True),
                 track=exts,
             )
+            if not args.dry_run and not ext.errors:
+                # Log project changes here too, or the next `cue check` compares past them.
+                events = record_project_changes(cdir, token="", fallback_prev=before)
+                clear_pending(data_dir, [ext.course.course_id])
+                if events:
+                    print(f"{cdir.name}: {len(events)} project change(s) logged", flush=True)
     except FatalExtractError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         if llm is not None:
@@ -225,6 +261,172 @@ def cmd_extract(args: argparse.Namespace) -> int:
     return EXIT_PARTIAL if any(e.errors for e in exts) else EXIT_OK
 
 
+def _resolve_data_dir(data_dir_arg: str | None, env_file: str) -> Path:
+    if data_dir_arg:
+        return Path(data_dir_arg)
+    file_values = parse_env_file(Path(env_file))
+    return Path(os.environ.get("CUE_DATA_DIR") or file_values.get("CUE_DATA_DIR") or "data")
+
+
+def print_check_summary(report: CheckReport) -> None:
+    now_s = datetime.now(ATHENS).strftime("%Y-%m-%d %H:%M")
+    total_usage = Usage()
+    for e in report.extractions:
+        total_usage.add(e.usage)
+    events = report.all_new_events
+    downloaded = (
+        sum(c.downloaded + c.updated for c in report.fetch_report.courses)
+        if report.fetch_report
+        else 0
+    )
+
+    if not events and not report.extraction_skipped_reason and not report.has_errors:
+        print(
+            f"[{now_s}] No changes "
+            f"({report.requests} Moodle requests, {downloaded} files downloaded, "
+            f"{total_usage.calls} Claude calls)."
+        )
+        return
+
+    print(f"\n[{now_s}] Check summary ({report.mode}, {report.requests} Moodle requests):")
+    if events:
+        for short, ev in events:
+            print("  " + format_event(short, ev.to_dict()).replace("\n", "\n  "))
+    else:
+        print("  No changes.")
+    if report.extraction_skipped_reason:
+        print(f"  Extraction skipped: {report.extraction_skipped_reason}")
+    elif total_usage.calls:
+        print(
+            f"  Claude: {total_usage.calls} calls, {total_usage.input_tokens:,} input + "
+            f"{total_usage.output_tokens:,} output tokens, ~${total_usage.cost:.2f}"
+        )
+    for w in report.warnings:
+        print(f"  warning: {w}")
+    if report.fetch_report:
+        for c in report.fetch_report.courses:
+            for err in c.errors:
+                print(f"  error [{c.shortname}]: {err}")
+            for err in c.file_errors:
+                print(f"  file failed [{c.shortname}]: {err}")
+    for ext in report.extractions:
+        for err in ext.errors:
+            print(f"  error [{ext.course.shortname}]: {err}")
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    try:
+        config = load_config(Path(args.env_file))
+    except ConfigError as exc:
+        print(f"Config error: {exc}", file=sys.stderr)
+        return EXIT_FATAL
+    data_dir = Path(args.data_dir) if args.data_dir else config.data_dir
+    client = MoodleClient(config.moodle_url, config.moodle_token, delay=args.delay)
+    try:
+        report = check(
+            client,
+            data_dir,
+            token=config.moodle_token,
+            llm_factory=lambda: AnthropicLLM(config.anthropic_api_key),
+            full=args.full,
+            since_days=args.since_days,
+            include_all=args.all,
+            course_ids=args.course or (),
+            max_cost=args.max_cost,
+            workers=args.workers,
+            notify=args.notify,
+            log=lambda msg: print(msg, flush=True),
+        )
+    except InvalidTokenError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_FATAL
+    except MoodleError as exc:
+        print(f"Error: {client.redact(str(exc))}", file=sys.stderr)
+        return EXIT_FATAL
+    except FatalExtractError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_FATAL
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return EXIT_FATAL
+    finally:
+        client.close()
+    print_check_summary(report)
+    return EXIT_PARTIAL if report.has_errors else EXIT_OK
+
+
+def cmd_changes(args: argparse.Namespace) -> int:
+    data_dir = _resolve_data_dir(args.data_dir, args.env_file)
+    since: datetime | None = None
+    if args.since:
+        try:
+            since = parse_since(args.since)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return EXIT_FATAL
+    items = load_changes(data_dir, course_ids=args.course or (), since=since)
+    if not items:
+        suffix = f" in the last {args.since}" if args.since else ""
+        print(f"No changes{suffix}.")
+        return EXIT_OK
+    for short, ev in items:
+        print(format_event(short, ev))
+    return EXIT_OK
+
+
+def cmd_schedule_install(args: argparse.Namespace) -> int:
+    data_dir = _resolve_data_dir(args.data_dir, args.env_file)
+    try:
+        plist_path, log_path = install_schedule(
+            every_minutes=args.every,
+            data_dir=data_dir,
+            env_file=Path(args.env_file),
+            notify=args.notify,
+            max_cost=args.max_cost,
+        )
+    except ScheduleError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_FATAL
+    print(f"Installed launchd agent: {plist_path}")
+    print(f"Runs `cue check` every {args.every} minutes; logs -> {log_path}")
+    return EXIT_OK
+
+
+def cmd_schedule_uninstall(_args: argparse.Namespace) -> int:
+    try:
+        removed = uninstall_schedule()
+    except ScheduleError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_FATAL
+    if removed:
+        print("Removed launchd agent.")
+    else:
+        print("No launchd agent was installed.")
+    return EXIT_OK
+
+
+def cmd_schedule_status(_args: argparse.Namespace) -> int:
+    try:
+        st = schedule_status()
+    except ScheduleError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_FATAL
+    if st.loaded:
+        state = "loaded"
+    elif st.installed:
+        state = "installed (not loaded)"
+    else:
+        state = "not installed"
+    print(f"Schedule: {state}")
+    if st.installed:
+        print(f"  plist: {st.plist_path}")
+        if st.interval_minutes is not None:
+            print(f"  every: {st.interval_minutes} minutes")
+        if st.log_path is not None:
+            print(f"  logs:  {st.log_path}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cue", description="AUEB course project tracker")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -252,6 +454,64 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
     e.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
     e.set_defaults(func=cmd_extract)
+
+    c = sub.add_parser("check", help="Poll Moodle for changes, update changed courses, log diffs")
+    c.add_argument("--full", action="store_true", help="run a full fetch instead of updates_since")
+    c.add_argument("--all", action="store_true", help="include every enrolled course on full fetch")
+    c.add_argument(
+        "--since-days",
+        type=int,
+        default=180,
+        help="active course window on full fetch (default 180)",
+    )
+    c.add_argument("--course", type=int, action="append", help="only this course id (repeat)")
+    c.add_argument(
+        "--max-cost",
+        type=float,
+        default=DEFAULT_MAX_COST,
+        help=f"skip extraction if estimated cost exceeds USD (default {DEFAULT_MAX_COST:.2f})",
+    )
+    c.add_argument("--workers", type=int, default=4, help="parallel Claude calls (default 4)")
+    c.add_argument(
+        "--delay", type=float, default=0.5, help="seconds between requests (default 0.5)"
+    )
+    c.add_argument(
+        "--notify", action="store_true", help="show a macOS notification when something changed"
+    )
+    c.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
+    c.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
+    c.set_defaults(func=cmd_check)
+
+    ch = sub.add_parser("changes", help="Print the change log in plain language")
+    ch.add_argument("--since", help="only changes since e.g. 7d, 30d, 24h, or YYYY-MM-DD")
+    ch.add_argument("--course", type=int, action="append", help="only this course id (repeat)")
+    ch.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
+    ch.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
+    ch.set_defaults(func=cmd_changes)
+
+    sc = sub.add_parser("schedule", help="Manage the macOS launchd agent for `cue check`")
+    sc_sub = sc.add_subparsers(dest="schedule_command", required=True)
+    si = sc_sub.add_parser("install", help="Install and load the launchd agent")
+    si.add_argument("--every", type=int, default=60, help="minutes between checks (default 60)")
+    si.add_argument(
+        "--notify", action="store_true", help="show a macOS notification when something changed"
+    )
+    si.add_argument(
+        "--max-cost",
+        type=float,
+        default=DEFAULT_MAX_COST,
+        help=f"skip extraction above USD (default {DEFAULT_MAX_COST:.2f})",
+    )
+    si.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
+    si.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
+    si.set_defaults(func=cmd_schedule_install)
+
+    su = sc_sub.add_parser("uninstall", help="Unload and remove the launchd agent")
+    su.set_defaults(func=cmd_schedule_uninstall)
+
+    ss = sc_sub.add_parser("status", help="Show whether the launchd agent is installed and loaded")
+    ss.set_defaults(func=cmd_schedule_status)
+
     return parser
 
 
