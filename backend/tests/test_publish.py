@@ -700,3 +700,64 @@ def test_redact_pii_does_not_keep_what_only_looks_like_a_range() -> None:
             assert part not in out, f"{part!r} leaked from {text!r}: {out!r}"
     # Filenames and URLs never keep a range.
     assert "8260001" not in redact_pii("Τμήμα 1 (ΑΜ 8260001-8260034).pdf", keep_am_ranges=False)
+
+
+@respx.mock
+def test_failed_extraction_keeps_the_last_good_projects_and_a_clean_one_replaces_them(
+    tmp_path: Path,
+) -> None:
+    """A run that fails (API spending limit) writes no projects: publishing it must not delete
+    the hosted projects. The course still carries the errors so the UI flags it as stale."""
+    cdir = _course_dir(tmp_path)
+    good = _base_extraction()
+    write(cdir / "extraction.json", good)
+    write(cdir / "extractions" / "20261201T100000Z.json", good)
+    store = FakeSupabaseStore(expected_key=SECRET_KEY)
+    respx.route(url__startswith=f"{SUPABASE_URL}/rest/v1/").mock(side_effect=store.handler)
+    client = SupabaseClient(SUPABASE_URL, secret_key=SECRET_KEY)
+    try:
+        publish(client, tmp_path)
+        good_ids = set(store.tables["projects"])
+        assert len(good_ids) == 1
+
+        # An older failed run in history is skipped too: the newest error-free file wins.
+        write(cdir / "extractions" / "20261202T100000Z.json", {**good, "errors": ["old fail"]})
+        failed = {
+            **good,
+            "generated": "2026-12-03T10:00:00+00:00",
+            "errors": ["Anthropic API error: spending limit reached"],
+            "projects": [],
+            "open_questions": [],
+        }
+        write(cdir / "extraction.json", failed)
+        report = publish(client, tmp_path)
+        assert report.tables["projects"].deleted == 0
+        assert set(store.tables["projects"]) == good_ids
+        course = store.tables["courses"][7]
+        assert course["errors"] == ["Anthropic API error: spending limit reached"]
+        assert course["generated"] == good["generated"]  # the age of the projects shown
+
+        clean = json.loads(json.dumps(good))
+        clean["generated"] = "2026-12-04T10:00:00+00:00"
+        clean["projects"][0]["title"] = "Τελικό Project"
+        write(cdir / "extraction.json", clean)
+        write(cdir / "extractions" / "20261204T100000Z.json", clean)
+        report = publish(client, tmp_path)
+        assert report.tables["projects"].deleted == 1
+        assert len(store.tables["projects"]) == 1
+        assert set(store.tables["projects"]) != good_ids
+        assert [p["title"] for p in store.tables["projects"].values()] == ["Τελικό Project"]
+        assert store.tables["courses"][7]["errors"] == []
+    finally:
+        client.close()
+
+
+def test_failed_extraction_with_no_good_run_shows_its_errors_and_no_projects(
+    tmp_path: Path,
+) -> None:
+    cdir = _course_dir(tmp_path)
+    failed = {**_base_extraction(), "errors": ["Anthropic API error"], "projects": []}
+    write(cdir / "extraction.json", failed)
+    payload = build_publish_payload(tmp_path)
+    assert payload.projects == []
+    assert payload.courses[0]["errors"] == ["Anthropic API error"]

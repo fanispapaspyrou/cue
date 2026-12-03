@@ -22,7 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from cue.changes import load_changes, parse_since
 from cue.check import pending_extractions
 from cue.config import load_supabase_config
-from cue.extract import assign_project_ids, course_dirs, normalise
+from cue.extract import assign_project_ids, course_dirs, normalise, previous_extraction
 from cue.fetch import clean_text, read_json
 from cue.supabase import SupabaseAuthError, SupabaseClient, SupabaseError
 
@@ -68,7 +68,8 @@ def _course_meta(cdir: Path) -> JSONDict:
 
 def _read_course(cdir: Path) -> JSONDict:
     """One course for the UI. One never extracted, or whose file is broken, still appears with an
-    error: the UI must not say "nothing to hand in" about a course nobody read."""
+    error: the UI must not say "nothing to hand in" about a course nobody read. One whose last run
+    failed shows its newest error-free run from `extractions/`, with the failed run's errors."""
     extraction: Any = read_json(cdir / "extraction.json", None)
     if not isinstance(extraction, dict) or "projects" not in extraction:
         error = "not extracted" if extraction is None else "extraction unreadable"
@@ -79,6 +80,12 @@ def _read_course(cdir: Path) -> JSONDict:
             "open_questions": [],
             "projects": [],
         }
+    if extraction.get("errors"):
+        # A failed run (API down, spending limit) writes no projects. Show the last good run's
+        # projects instead of none, keeping this run's errors so the UI flags them as stale.
+        good = previous_extraction(cdir)
+        if good is not None:
+            extraction = {**good, "errors": extraction["errors"]}
     # The per-source debug list is large and the UI never shows it.
     course = {k: v for k, v in extraction.items() if k != "sources"}
     if not isinstance(course.get("course"), dict) or not course["course"].get("id"):
