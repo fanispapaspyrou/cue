@@ -33,8 +33,8 @@ COURSE_COLUMNS = (
     "models,prompt_version,quotes"
 )
 PROJECT_COLUMNS = (
-    "id,course_id,position,title,kind,summary,instructions,deliverables,"
-    "deadlines,rules,grading,conflicts"
+    "id,course_id,position,title,kind,summary,handin,obligation,obligation_basis,"
+    "instructions,deliverables,deadlines,rules,grading,conflicts"
 )
 CHANGE_COLUMNS = (
     "id,course_id,course_shortname,project_id,detected,category,kind,title,"
@@ -86,13 +86,18 @@ def _read_course(cdir: Path) -> JSONDict:
         good = previous_extraction(cdir)
         if good is not None:
             extraction = {**good, "errors": extraction["errors"]}
-    # The per-source debug list is large and the UI never shows it.
-    course = {k: v for k, v in extraction.items() if k != "sources"}
+    # The per-source debug list is large, and left-out items are never shown: same shape as hosted.
+    course = {k: v for k, v in extraction.items() if k not in ("sources", "rejected")}
     if not isinstance(course.get("course"), dict) or not course["course"].get("id"):
         course["course"] = _course_meta(cdir)  # the UI keys everything on the course id
     projects = list(course.get("projects") or [])
     if any(not p.get("id") for p in projects):  # written before Phase 4: the ids it would get
         course["projects"] = assign_project_ids(projects, _course_meta(cdir)["id"], None)
+    # Prompt version 1 data has no hand-in fields: same defaults as the hosted API.
+    course["projects"] = [
+        {"handin": [], "obligation": "unclear", "obligation_basis": [], **p}
+        for p in course["projects"]
+    ]
     return course
 
 
@@ -212,6 +217,9 @@ def _course_from_row(row: JSONDict) -> JSONDict:
                 "title": p["title"],
                 "kind": p["kind"],
                 "summary": p.get("summary") or "",
+                "handin": list(p.get("handin") or []),
+                "obligation": p.get("obligation") or "unclear",
+                "obligation_basis": list(p.get("obligation_basis") or []),
                 "instructions": list(p.get("instructions") or []),
                 "deliverables": list(p.get("deliverables") or []),
                 "deadlines": list(p.get("deadlines") or []),

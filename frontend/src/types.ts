@@ -29,7 +29,7 @@ export type ProjectKind =
   | 'individual_assignment'
   | 'exercise_set'
   | 'presentation'
-  | 'exam'
+  | 'exam' // prompt version 1 only: exams are no longer listed
   | 'other'
 
 export interface Project {
@@ -38,6 +38,11 @@ export interface Project {
   title: string
   kind: ProjectKind
   summary: string
+  /** Prompt version 2: where a source says it is handed in. Missing in older data. */
+  handin?: SourcedText[]
+  /** Prompt version 2: required, optional, or unclear (no source says). Missing in older data. */
+  obligation?: 'required' | 'optional' | 'unclear'
+  obligation_basis?: SourcedText[]
   instructions: SourcedText[]
   deliverables: SourcedText[]
   rules: SourcedText[]

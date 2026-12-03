@@ -100,6 +100,62 @@ Out of scope for Phase 2: OCR for scans, change detection between runs (Phase 3)
 
 Pipeline: `sources -> text (cache) -> screen (cache) -> assemble (cache) -> verify -> extraction.json`.
 
+## The deliverable rule (decided 2026-12-03, prompt version 2)
+The list is only work students HAND IN. Version 1 listed every "graded work" item and showed
+practice sheets (Math I "Excel Άσκηση 2", a 2020 MATLAB sheet), exams and grading lines as projects.
+A piece of work is a project only when all four hold, each backed by a verified quote:
+1. **Hand-in proof.** Some source of any kind (brief PDF, slides, course page, linked page or
+   announcement; an announcement is not required) says it is handed in, submitted, sent,
+   uploaded or presented for credit. Exercise wording ("λύστε", "δημιουργήστε") is not proof.
+2. **Something to do now.** Instructions or deliverables exist. "Homework will count later" with
+   nothing posted is `not_yet`.
+3. **This year.** The hand-in proof itself comes from a current source. An old sheet re-linked
+   from a current lesson is `old`; a reused brief counts when a current source says to hand it in.
+4. **Not an assessment.** Exams, midterms (πρόοδος), quizzes and lab tests never count, even as a bonus.
+
+How it is enforced:
+- Stage 1 splits facts into `task` (what to do) and `handin` (proof it is handed in), plus
+  `obligation` and `assessment`. A linked page is dated by its own text and server date; the
+  lesson that links to it is context, never year evidence.
+- Stage 2 (Opus) gets the full text of every relevant source up to 30K characters (longer ones:
+  the pages with facts or hand-in words), and also any source stage 1 called irrelevant whose
+  text has hand-in words (παραδοτέο, υποβολή, προθεσμία, εργασία εξαμήνου, ...). It returns each
+  project with `handin`, `obligation` (required / optional / unclear) and `obligation_basis`, and
+  everything it considered and left out in `rejected` (`no_handin`, `not_yet`, `assessment`,
+  `old`, `practice`, `other`).
+- A code gate after quote verification moves a project to `rejected` (`by: "gate"`) when it has
+  no verified hand-in quote, nothing to do, or no current source behind the hand-in quote, and
+  turns `required`/`optional` into `unclear` when no verified quote backs it.
+- `cue eval` scores the extraction against hand-made labels in `data/eval_labels.json`
+  (keep / drop / obligation per course; no API calls). Labels 2026-12-03: keep ManIntro group
+  project (required), MarkIntro group project (optional), InfIntro semester project (required);
+  drop Math I Excel/MATLAB sheets, πρόοδος and "εργασίες στο σπίτι", the InfIntro Ηλεκτρονική
+  Υποστήριξη / Unix part, and every exam.
+- Models unchanged: Haiku 5.5 screens, Opus 5.5 decides (it is stronger than Sonnet 5.5). Stage 1
+  moves to Sonnet only if `cue eval` shows Haiku missing a real project.
+
+**Linked pages (fetch).** Teachers sometimes put tasks on a page the course links to (InfIntro's
+"Περιεχόμενα οπτικού υλικού" on prometheus.dmst.aueb.gr). `cue fetch` follows links found in
+section summaries, module descriptions, page modules, URL modules and announcements: only
+`*.aueb.gr` hosts other than Moodle, never a home page, text/HTML/PDF up to 5 MB, at most 60 per
+course, one level deep, with the client delay. No token is ever sent. Copies go to
+`links/` with `links.json` (keyed by URL; conditional GET with ETag/Last-Modified, and HTML compared
+by its text so dynamic markup does not count as a change). Only pages the newest fetch still saw
+become `link:<url>` sources. Redirects are followed by hand (up to 5) and every hop must pass the
+same host check; a bad URL or header on one link is counted as failed, never fails the course.
+
+**Side effects.** Change detection skips a diff when `prompt_version` differs (a rule change is not a
+course change, so v1 -> v2 does not report dropped exams as "project removed"). The `--max-cost`
+estimate for stage 2 is sized from the real prompt (cached notes plus unscreened sources with
+hand-in words, Opus price, ~8K output tokens) instead of a flat $0.15.
+
+Result 2026-12-03: `cue eval` went from 0/12 to 11/12 (live run, $2.34). Every false positive is
+gone and the three real projects are kept with the right obligation. The one failure, InfIntro
+"Άσκηση 01" ("Στειλτε μου τα αποτελέσματα στο seed@dmst.aueb.gr" in a 2020 video index re-linked
+from a 2026 lesson), led to rule 3's "the hand-in proof itself is current" and to dating linked
+pages by their own text. That fix is unit-tested but not yet confirmed live: the Anthropic account
+reached its spending limit (access returns 2027-01-01).
+
 ## Phase 3 scope (done 2026-12-03): change detection and automatic updates
 Goal: cue notices by itself when something changes on Moodle, updates only what changed, and
 says in one plain list what is new: "new announcement", "brief replaced", "deadline moved".
@@ -340,6 +396,11 @@ What was built (2026-12-03, by Antigravity, reviewed and fixed here):
   and be @aueb.gr; the JWT's email claim alone is not trusted), the sign-up hook function, and
   `delete_my_account()` (security definer, deletes only the caller). pgTAP tests in
   `supabase/tests/rls.sql`.
+- `supabase/migrations/20261204000000_project_handin.sql` (2026-12-04): `projects.handin`,
+  `obligation` (`required | optional | unclear`, default `unclear`) and `obligation_basis`, so the
+  hosted API serves prompt version 2's fields. Apply it (`supabase db push`) before the next
+  `cue publish`: publishing to a database without these columns fails. Local `cue serve` fills the
+  same defaults for version 1 data, so both APIs return the same project shape.
 - `cue publish` / `cue check --publish` (`backend/src/cue/publish.py`, `supabase.py`). It refuses
   to publish when no course is extracted (that would delete every hosted course and, by cascade,
   the change history). Redaction also covers `source_id`, file URLs (a student number in a file
@@ -378,7 +439,9 @@ data/
       pages.json urls.json folders.json calendar.json
     files/<section>/<filename>         # current version of every file
     files/.history/<timestamp>/...     # previous versions of changed files
-    extraction.json                    # Phase 2 output: projects, sources, verified quotes
+    links/<hash>-<name>.<ext>          # copies of linked university pages (see the deliverable rule)
+    links.json                         # linked pages by URL: label, where found, ETag, dates
+    extraction.json                    # Phase 2 output: projects, rejected, sources, verified quotes
     extractions/<UTC timestamp>.json   # every finished extraction (Phase 3 history)
     changes.json                       # Phase 3 change log, newest first
     changes_state.json                 # what the change log last compared against

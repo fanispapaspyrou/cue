@@ -87,6 +87,11 @@ def print_summary(report: FetchReport) -> None:
             f"    files: {c.downloaded} new, {c.updated} updated, {c.skipped} unchanged, "
             f"{c.failed} failed  |  announcements: {c.announcements}"
         )
+        if c.links_fetched or c.links_unchanged or c.links_failed:
+            print(
+                f"    linked pages: {c.links_fetched} new or changed, "
+                f"{c.links_unchanged} unchanged, {c.links_failed} failed"
+            )
         for a in sorted(c.assignments, key=lambda a: a.get("duedate") or 0):
             print(f"    assignment: {a.get('name')}  ->  due {fmt_time(a.get('duedate'))}")
         for err in c.errors:
@@ -178,15 +183,21 @@ def print_extraction(ext: CourseExtraction) -> None:
     if ext.errors:
         print("  projects not built or incomplete (errors below)")
     elif not ext.projects:
-        print("  no graded work found for this year")
+        print("  nothing to hand in found for this year")
     for p in ext.projects:
-        print(f"  * {p['title']} ({p['kind']})")
+        print(f"  * {p['title']} ({p['kind']}, {p.get('obligation', 'unclear')})")
+        for item in p.get("handin", [])[:1]:
+            refs = "; ".join(_ref(r) for r in item.get("sources", [])[:1])
+            print(f"      hand-in: {item['text']}  <- {refs}")
         for d in p.get("deadlines", []):
             due = d.get("due") or "no date"
             refs = "; ".join(_ref(r) for r in d.get("sources", []))
             print(f"      {due:16}  {d['what']}  [{d['status']}]  <- {refs}")
         if not p.get("deadlines"):
             print("      no deadline found")
+    for rej in ext.rejected:
+        why = f"{rej['reason']}, {rej.get('by', 'model')}"
+        print(f"  - left out: {rej['title']} [{why}] {rej['detail']}")
     if ext.quotes_checked:
         print(f"  quotes: {ext.quotes_checked} checked, {ext.quotes_failed} unverified")
     for q in ext.open_questions:
@@ -520,6 +531,25 @@ def cmd_skip(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    from cue.evaluate import evaluate
+
+    data_dir = _resolve_data_dir(args.data_dir, args.env_file)
+    labels = Path(args.labels) if args.labels else data_dir / "eval_labels.json"
+    if not labels.is_file():
+        print(f"No labels file at {labels}. See cue/evaluate.py for its shape.", file=sys.stderr)
+        return 2
+    scores = evaluate(data_dir, labels)
+    failures = 0
+    for sc in scores:
+        print(f"\n{sc.name}")
+        print("\n".join(sc.lines))
+        failures += sc.failures
+    checks = sum(len(sc.lines) for sc in scores)
+    print(f"\n{checks - failures}/{checks} checks pass across {len(scores)} courses.")
+    return 1 if failures or not scores else 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn  # only `cue serve` needs the web server
 
@@ -632,6 +662,12 @@ def build_parser() -> argparse.ArgumentParser:
     sk.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
     sk.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
     sk.set_defaults(func=cmd_skip)
+
+    ev = sub.add_parser("eval", help="Score extraction.json against data/eval_labels.json")
+    ev.add_argument("--labels", help="labels file (default: <data>/eval_labels.json)")
+    ev.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
+    ev.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
+    ev.set_defaults(func=cmd_eval)
 
     sv = sub.add_parser("serve", help="Serve data/ as read-only JSON for the UI (127.0.0.1 only)")
     sv.add_argument("--port", type=int, default=8765, help="port (default 8765)")

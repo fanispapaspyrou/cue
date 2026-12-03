@@ -1080,6 +1080,10 @@ def diff_extractions(
     """Compare two finished extraction.json dicts. Ignores errored runs and pure rewording."""
     if not prev or not curr or prev.get("errors") or curr.get("errors"):
         return []
+    if prev.get("prompt_version") != curr.get("prompt_version"):
+        # New extraction rules, not new course content: a v1 -> v2 switch would otherwise
+        # report every dropped exam or practice sheet as "project removed".
+        return []
     when = _now_iso(detected)
     prev_projs: list[dict[str, Any]] = list(prev.get("projects") or [])
     curr_projs: list[dict[str, Any]] = list(curr.get("projects") or [])

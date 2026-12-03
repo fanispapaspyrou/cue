@@ -15,7 +15,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from cue.moodle import (
     JSON,
@@ -26,6 +27,9 @@ from cue.moodle import (
     MoodleNetworkError,
     strip_token,
 )
+
+if TYPE_CHECKING:
+    from cue.links import LinkFetcher
 
 # Modules whose files are course materials worth downloading. Pages/labels/books keep
 # their text in JSON; their embedded images would only add noise.
@@ -63,6 +67,9 @@ class CourseResult:
     errors: list[str] = field(default_factory=list)  # the course itself could not be fetched
     file_errors: list[str] = field(default_factory=list)  # single files that failed to download
     snapshot: str = ""  # name of the snapshot this run wrote ("" when none)
+    links_fetched: int = 0  # linked university pages downloaded (new or changed)
+    links_unchanged: int = 0
+    links_failed: int = 0
 
 
 @dataclass
@@ -438,8 +445,45 @@ def fetch(
     course_ids: Iterable[int] = (),
     log: Log = print,
     on_course: Callable[[CourseResult], object] | None = None,
+    links: LinkFetcher | None = None,
 ) -> FetchReport:
-    """Mirror the selected courses. `on_course` runs after each course, before the next one."""
+    """Mirror the selected courses. `on_course` runs after each course, before the next one.
+    `links` follows links to university pages (see cue.links); one is made when not given."""
+    from cue.links import LinkFetcher  # cue.links imports this module
+
+    own_links = links is None
+    link_fetcher = links or LinkFetcher(
+        moodle_host=urlsplit(client.base_url).hostname or "", delay=client.delay
+    )
+    try:
+        return _fetch(
+            client,
+            data_dir,
+            token=token,
+            since_days=since_days,
+            include_all=include_all,
+            course_ids=course_ids,
+            log=log,
+            on_course=on_course,
+            links=link_fetcher,
+        )
+    finally:
+        if own_links:
+            link_fetcher.close()
+
+
+def _fetch(
+    client: MoodleClient,
+    data_dir: Path,
+    *,
+    token: str,
+    since_days: int,
+    include_all: bool,
+    course_ids: Iterable[int],
+    log: Log,
+    on_course: Callable[[CourseResult], object] | None,
+    links: LinkFetcher,
+) -> FetchReport:
     run_ts = utc_stamp()
     report = FetchReport(started=datetime.now(UTC).isoformat(timespec="seconds"))
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -528,6 +572,7 @@ def fetch(
                 forums=forums.get(cid, []),
                 calendar=calendar.get(cid, []),
                 report=report,
+                links=links,
             )
         except InvalidTokenError:
             raise
@@ -561,6 +606,7 @@ def _fetch_course(
     forums: list[Any],
     calendar: list[Any],
     report: FetchReport,
+    links: LinkFetcher,
 ) -> None:
     contents = client.call("core_course_get_contents", courseid=result.id)
 
@@ -615,6 +661,20 @@ def _fetch_course(
     ]
     sync_files(client, cdir, refs, snap_ts, result, log)
 
+    # Tasks sometimes live on a linked university page, not in Moodle: keep a copy to read.
+    from cue.links import find_links, sync_links
+
+    try:
+        found = find_links(snap, urlsplit(client.base_url).hostname or "")
+        stats = sync_links(links, cdir, found, snap_ts, log, token)
+    except Exception as exc:  # linked pages are extra: never fail the course over them
+        result.file_errors.append(f"links: {type(exc).__name__}: {exc}")
+        log(f"    ! links: {type(exc).__name__}")
+    else:
+        result.links_fetched = stats.fetched
+        result.links_unchanged = stats.unchanged
+        result.links_failed = stats.failed
+
 
 def _finish(report: FetchReport, data_dir: Path, token: str) -> FetchReport:
     report.finished = datetime.now(UTC).isoformat(timespec="seconds")
@@ -634,6 +694,11 @@ def _finish(report: FetchReport, data_dir: Path, token: str) -> FetchReport:
                     "updated": c.updated,
                     "skipped": c.skipped,
                     "failed": c.failed,
+                    "links": {
+                        "fetched": c.links_fetched,
+                        "unchanged": c.links_unchanged,
+                        "failed": c.links_failed,
+                    },
                     "errors": c.errors,
                     "file_errors": c.file_errors,
                 }

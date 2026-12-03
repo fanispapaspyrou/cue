@@ -761,3 +761,37 @@ def test_failed_extraction_with_no_good_run_shows_its_errors_and_no_projects(
     payload = build_publish_payload(tmp_path)
     assert payload.projects == []
     assert payload.courses[0]["errors"] == ["Anthropic API error"]
+
+
+def test_handin_and_obligation_are_published_redacted_and_served_back(tmp_path: Path) -> None:
+    from cue.serve import _course_from_row
+
+    cdir = _course_dir(tmp_path)
+    ext = _base_extraction()
+    quote = {"source_id": "post:1", "page": 1, "quote": "Στείλτε στο prof@aueb.gr"}
+    quote["verified"] = True
+    ext["projects"][0]["handin"] = [{"text": "Email στο prof@aueb.gr", "sources": [quote]}]
+    ext["projects"][0]["obligation"] = "required"
+    ext["projects"][0]["obligation_basis"] = [{"text": "Υποχρεωτική", "sources": [quote]}]
+    write(cdir / "extraction.json", ext)
+    row = build_publish_payload(tmp_path).projects[0]
+    assert row["obligation"] == "required"
+    assert "prof@aueb.gr" not in json.dumps(row, ensure_ascii=False)
+    assert row["handin"][0]["sources"][0]["quote"].startswith("Στείλτε στο ")
+    served = _course_from_row({"id": 7, "projects": [row]})["projects"][0]
+    assert served["obligation"] == "required"
+    assert served["handin"] == row["handin"]
+    assert served["obligation_basis"] == row["obligation_basis"]
+
+    del ext["projects"][0]["obligation"]  # data from prompt version 1
+    write(cdir / "extraction.json", ext)
+    assert build_publish_payload(tmp_path).projects[0]["obligation"] == "unclear"
+
+
+def test_local_serve_never_returns_rejected_items(tmp_path: Path) -> None:
+    cdir = _course_dir(tmp_path)
+    ext = {**_base_extraction(), "rejected": [{"title": "Excel", "reason": "practice"}]}
+    write(cdir / "extraction.json", ext)
+    res = TestClient(create_app(tmp_path, allowed_hosts=["testserver"])).get("/api/courses")
+    assert res.status_code == 200
+    assert "rejected" not in res.json()[0]

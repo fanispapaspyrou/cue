@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from cue.fetch import clean_text, read_json, write_json
@@ -34,8 +35,8 @@ class Page:
 
 @dataclass
 class Source:
-    id: str  # file:<path> | post:<discussion> | assign:<id> | page:<cmid> | course:page
-    kind: str  # file | post | assign | page | course
+    id: str  # file:<path> | post:<id> | assign:<id> | page:<cmid> | course:page | link:<url>
+    kind: str  # file | post | assign | page | course | link
     title: str
     pages: list[Page]
     date: int = 0  # unix time: post created, file/assignment timemodified
@@ -413,4 +414,38 @@ def collect(cdir: Path, moodle_url: str = "", now: datetime | None = None) -> Co
         result.sources += _page_sources(snap, moodle_url)
         result.sources += _post_sources(snap, moodle_url, current)
     result.sources += _file_sources(cdir, current)
+    result.sources += _link_sources(cdir, current)
     return result
+
+
+def _link_sources(cdir: Path, current: str) -> list[Source]:
+    """University pages that course text links to (fetched by cue.links)."""
+    from cue.links import link_date  # cue.links imports cue.fetch, like this module
+
+    manifest: dict[str, Any] = read_json(cdir / "links.json", {"links": {}})
+    out: list[Source] = []
+    cache_dir = cdir / "cache" / "text"
+    entries: dict[str, Any] = manifest.get("links", {})
+    # Only pages the course still links to: the newest fetch saw them (last_seen is its stamp).
+    run = str(manifest.get("run") or "")
+    for url, entry in sorted(entries.items()):
+        if str(entry.get("last_seen") or "") != run:
+            continue
+        host = urlsplit(url).hostname or ""
+        src = Source(
+            id=f"link:{url}",
+            kind="link",
+            title=f"{entry.get('label') or url} ({host})",
+            pages=[],
+            date=link_date(entry),
+            url=url,
+            section=str(entry.get("found_in") or ""),
+        )
+        src.year = year_of(src.date, current)
+        path = cdir / "links" / str(entry.get("path") or "")
+        if not path.is_file():
+            src.skipped = "linked page missing (run cue fetch)"
+        else:
+            src.pages, src.skipped = read_file_pages(path, cache_dir)
+        out.append(src)
+    return out

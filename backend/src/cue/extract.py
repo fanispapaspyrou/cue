@@ -26,17 +26,16 @@ from cue.sources import ATHENS, CourseSources, Source, academic_year, collect
 
 SCREEN_MODEL = "claude-haiku-5-5"
 ASSEMBLE_MODEL = "claude-opus-5-5"
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2  # 2: hand-in rule, rejected list, obligation
 # USD per million tokens (input, output). Haiku 5.5 costs more above 100K input tokens.
 PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-haiku-5-5>100k": (0.50, 2.50),
     "claude-opus-5-5": (4.00, 20.00),
 }
-STAGE2_ESTIMATE = 0.15  # USD per course for the Opus project list, for --dry-run
+STAGE2_OUTPUT_TOKENS = 8_000  # typical answer with projects and a rejected list
 CHARS_PER_TOKEN = 3.0  # rough, for --dry-run estimates only (Greek tokenises densely)
-FULL_TEXT_LIMIT = 30_000  # stage 2 gets the full text of briefs up to this many characters
-FULL_TEXT_TYPES = {"project_brief", "course_info", "announcement", "assignment"}
+FULL_TEXT_LIMIT = 30_000  # stage 2 gets the whole text of sources up to this many characters
 
 T = TypeVar("T", bound=BaseModel)
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -57,7 +56,15 @@ class FatalExtractError(ExtractError):
 # ---------- output schemas (what Claude must return) ----------
 
 FactKind = Literal[
-    "project", "deliverable", "deadline", "submission", "team", "grading", "exam", "other"
+    "project",  # a piece of work exists: its name, type, topic, team size
+    "task",  # what the work asks students to do (a step, a question, a part)
+    "handin",  # proof that students hand in, submit, send, upload or present it
+    "deadline",
+    "obligation",  # whether it is compulsory (υποχρεωτική) or optional (προαιρετική)
+    "team",
+    "grading",
+    "assessment",  # an exam, midterm (πρόοδος), quiz or lab test: never a deliverable
+    "other",
 ]
 DocType = Literal[
     "project_brief",
@@ -106,17 +113,19 @@ class Deadline(BaseModel):
     sources: list[SourceRef]
 
 
+ProjectKind = Literal[
+    "group_project", "individual_assignment", "exercise_set", "presentation", "other"
+]
+Obligation = Literal["required", "optional", "unclear"]
+
+
 class Project(BaseModel):
     title: str
-    kind: Literal[
-        "group_project",
-        "individual_assignment",
-        "exercise_set",
-        "presentation",
-        "exam",
-        "other",
-    ]
+    kind: ProjectKind
     summary: str
+    handin: list[Item]  # why this counts: where a source says students hand it in
+    obligation: Obligation
+    obligation_basis: list[Item]  # the words that make it required or optional
     instructions: list[Item]
     deliverables: list[Item]
     deadlines: list[Deadline]
@@ -125,8 +134,19 @@ class Project(BaseModel):
     conflicts: list[str]
 
 
+RejectReason = Literal["no_handin", "not_yet", "assessment", "old", "practice", "other"]
+
+
+class Rejected(BaseModel):
+    title: str
+    reason: RejectReason
+    detail: str
+    sources: list[SourceRef]
+
+
 class CourseProjects(BaseModel):
     projects: list[Project]
+    rejected: list[Rejected]
     open_questions: list[str]
 
 
@@ -251,55 +271,113 @@ You read one source from a university course on Moodle (Athens University of Eco
 Business, Department of Management Science and Technology). Sources are usually in Greek.
 The current academic year is {year} (1 September to 31 August).
 
-Find everything a student needs to know about graded work: projects, assignments, exercise sets
-to hand in, presentations, exams, how and where to submit, team rules, deadlines and grading
-weights. Ordinary lecture content (theory, examples, solved exercises) is not a fact.
+Your notes feed a list of the work students must HAND IN: projects, assignments and
+presentations with a deliverable. Note what proves or disproves that. Be literal: write down
+what the source says, never what it might imply.
+
+Fact kinds:
+- `project`: a piece of work exists (its name, type, topic, team size).
+- `task`: something the source asks students to do ("λύστε", "δημιουργήστε", "γράψτε",
+  "υπολογίστε", "Στόχος 1", a numbered part). A task alone does NOT mean it is handed in:
+  practice sheets and lab exercises are full of tasks.
+- `handin`: the source says the work is handed in, submitted, sent, uploaded or presented for
+  credit: a submission place or method (eduportal, Moodle, e-mail to the teacher), the words
+  παραδοτέο, παράδοση/παραδίδεται/να παραδώσετε (of the work, not "παράδοση" meaning a lecture),
+  υποβολή/υποβάλετε, αποστολή, ανέβασμα, a file name to use, a graded presentation. Quote those
+  exact words. Never mark a task as `handin` because it says "create" or "solve".
+- `deadline`: when something is due or happens.
+- `obligation`: words saying the work is compulsory (υποχρεωτική) or optional (προαιρετική,
+  bonus, "δεν είναι υποχρεωτική").
+- `team`, `grading` (weights, points, how it counts).
+- `assessment`: an exam, midterm (πρόοδος), quiz or lab test that students sit. These are not
+  deliverables, but note them as `assessment`, never as `handin` or `project`.
+- `other`: anything else about graded work.
+Ordinary lecture content (theory, examples, solved exercises) is not a fact.
 
 Rules:
 - Each fact needs `page` (the number in the nearest "[page N]" marker before it, or 1 if the
   source has no markers) and `quote`: 5 to 25 words copied exactly, character for character,
   from that page, that prove the fact. Never translate, fix or paraphrase a quote.
-- Write `text` in the language of the source, short and plain.
+- Write `text` in the language of the source (Greek for Greek sources), short and plain.
 - `when`: the fact's date as ISO 8601 (YYYY-MM-DD or YYYY-MM-DDTHH:MM, Athens time) only when
   the source makes the full date clear; otherwise null. Never guess a year.
 - `academic_year`: the year this source is for, exactly in the form "YYYY-YYYY" (for example
   "2026-2027"; a winter semester 2026 or spring semester 2027 is "2026-2027"), only from evidence
   in the title or text (an explicit year, dated sessions, a dated announcement). Put the evidence in
   `year_evidence`. If there is none, both are null.
-- `relevant` is false and `facts` is empty when the source has nothing about graded work.
+- `relevant` is true when the source has any fact above, even a single task or one line saying a
+  project exists. It is false, with no facts, only for pure lecture or reference material.
 """
 
 ASSEMBLE_SYSTEM = """\
-You build the list of graded work for one university course for the academic year {year}
-(1 September to 31 August), from notes taken on the course's Moodle sources. Students rely on
-this list to plan, so be exact and never invent anything.
+You build the list of work students must HAND IN for one university course in the academic
+year {year} (1 September to 31 August), from notes and text of the course's Moodle sources.
+Students plan their semester on this list. A wrong entry costs them time, and a missed one
+costs them a grade, so judge each candidate carefully and never invent anything.
 
-Each source block starts with its id. Its year is "current" (proven this year) or "unknown"
-(no proof either way; a source uploaded in an earlier year may still be in use). Prefer current
-sources; use an unknown one only when nothing current contradicts it, and say so in
-`open_questions`.
+Each source block starts with its id. Its year is "current" (proven this year, or a live page of
+the course) or "unknown" (no proof either way; a source uploaded in an earlier year may still be
+in use). Kind "link" is a page on a university site that the course links to: treat it like a
+file, judged by its own text and server date, never by the lesson that links to it.
 
-For each project, assignment, exercise set, presentation or exam:
-- Fill `instructions`, `deliverables`, `rules` (team and submission rules) and `grading` with
-  short items in Greek when the sources are Greek.
+THE RULE. A piece of work goes in `projects` only when ALL of these hold:
+1. Hand-in proof: at least one source (any kind: brief PDF, slides, course page, linked page or
+   announcement; an announcement is NOT required) says students hand it in, submit, send, upload
+   or present it for credit. Quote those words in `handin`. Exercise wording alone ("λύστε",
+   "δημιουργήστε", "γράψτε τη συνάρτηση") is not proof: teachers post practice sheets and lab
+   exercises that nobody hands in.
+2. Something to do now: the sources describe the work itself (topic, tasks or what to deliver),
+   enough to fill `instructions` or `deliverables`. "There will be homework / a project later"
+   with nothing to do yet is not a project.
+3. This year: the hand-in proof itself comes from a current source. An exercise or video page
+   from an earlier year that a current lesson links to again is `old` unless a current source
+   repeats that it must be handed in. A reused brief counts when a current source (announcement,
+   slides, course page) says to hand it in.
+4. Not an assessment: exams, midterms (πρόοδος), quizzes and lab tests that students sit are
+   never projects, even when they count toward the grade or are a bonus.
+
+Everything you considered and left out goes in `rejected` with one reason: `no_handin` (no
+source says it is handed in), `not_yet` (mentioned but nothing to do yet), `assessment`,
+`old` (an earlier year's material), `practice` (exercises for practice), `other`. Write
+`detail` in one plain sentence and cite the sources. Check every exercise sheet, assignment-like
+file and grading line you see: each one ends in `projects` or in `rejected`.
+
+For each project:
+- `obligation`: `required` when a source says it is compulsory or needed to pass, `optional` when a
+  source says optional, bonus or extra credit, else `unclear`. Quote the words in
+  `obligation_basis` (empty when unclear). Never infer it from the grade weight alone.
+- Fill `instructions`, `deliverables` (what exactly is handed in: file, format, length),
+  `rules` (team and submission rules) and `grading` with short items in Greek when the sources
+  are Greek.
 - `deadlines`: `due` as ISO 8601 (YYYY-MM-DD or YYYY-MM-DDTHH:MM, Athens time) when the date is
   certain, else null; `due_text` is the original wording. `status`: confirmed (stated plainly),
   tentative (approximate or "to be announced"), changed (a later announcement moved it; give
   the newest date and list both sources), unknown.
-- Every item and deadline cites at least one source: `source_id` exactly as given, `page`, and
-  `quote` copied exactly from that source's facts or text (5 to 25 words). No citation, no item.
+- Every item, deadline and rejection cites at least one source: `source_id` exactly as given,
+  `page`, and `quote` copied exactly from that source's facts or text (5 to 25 words). No
+  citation, no item.
+- One project per piece of work handed in. Parts handed in together are one project; separate
+  hand-ins with their own deadlines (Εργασία 1, Εργασία 2) are separate projects.
 - When sources disagree, the newest wins; describe the disagreement in `conflicts`.
 - Put anything a student should ask the teacher about in `open_questions`.
-Return an empty `projects` list if the notes contain no graded work.
+Return an empty `projects` list if nothing passes the rule.
 """
 
 
 def screen_prompt(cs: CourseSources, src: Source) -> str:
     when = datetime.fromtimestamp(src.date, ATHENS).strftime("%Y-%m-%d") if src.date else "?"
+    if src.kind == "link":
+        # A teacher re-links old pages from this year's lessons: where the link sits says
+        # nothing about the page's own year (an IntroCS video index from 2020, for one).
+        where = (
+            f"Linked from: {src.section or '-'} (context only: NOT evidence of this page's year)\n"
+            f"Server date: {when}"
+        )
+    else:
+        where = f"Section: {src.section or '-'}\nMoodle date: {when}"
     return (
         f"Course: {cs.fullname} ({cs.shortname})\n"
-        f"Source: {src.title}\nType: {src.kind}\nSection: {src.section or '-'}\n"
-        f"Moodle date: {when}\n\n<source>\n{src.render()}\n</source>"
+        f"Source: {src.title}\nType: {src.kind}\n{where}\n\n<source>\n{src.render()}\n</source>"
     )
 
 
@@ -454,6 +532,7 @@ class CourseExtraction:
     year: str
     results: list[SourceResult] = field(default_factory=list)
     projects: list[dict[str, Any]] = field(default_factory=list)
+    rejected: list[dict[str, Any]] = field(default_factory=list)  # left out, with the reason
     open_questions: list[str] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     assemble_cached: bool = False
@@ -463,6 +542,7 @@ class CourseExtraction:
     estimate_tokens: int = 0
     estimates: list[tuple[Source, int]] = field(default_factory=list)  # dry run, per source
     needs_assemble: bool = False  # dry run: will the Opus project list be (re)built?
+    assemble_tokens: int = 0  # dry run: estimated stage 2 input tokens
     screen_count: int = 0  # sources sent (or to be sent) to stage 1
 
 
@@ -471,32 +551,164 @@ def to_screen(cs: CourseSources) -> list[Source]:
     return [s for s in cs.usable if not (s.kind == "post" and s.year == "past")]
 
 
+LIVE_KINDS = {"course", "page"}  # Moodle text as it is now, not a dated upload
+# Hand-in wording, accents removed and case-folded. A source that says any of these reaches
+# stage 2 even when stage 1 called it irrelevant: a missed project costs more than a few tokens.
+HANDIN_WORDS = (
+    "παραδοτε",
+    "παραδιδ",
+    "να παραδωσ",
+    "παραδοση της εργασ",
+    "παραδοση εργασ",
+    "υποβολ",
+    "υποβαλ",
+    "προθεσμια",
+    "εργασια εξαμηνου",
+    "ομαδικη εργασια",
+    "ατομικη εργασια",
+    "deliverable",
+    "deadline",
+    "submission",
+    "submit",
+)
+EXCERPT_PAGES = 8  # pages of a long source sent to stage 2 (those with facts or hand-in words)
+
+
+def fold(text: str) -> str:
+    """Accents removed, case-folded, spaces collapsed: for keyword matching only."""
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(plain.split())
+
+
+def handin_pages(src: Source) -> list[int]:
+    """Pages of a source that contain hand-in wording."""
+    words = [fold(w) for w in HANDIN_WORDS]
+    return [p.n for p in src.pages if any(w in fold(p.text) for w in words)]
+
+
+def source_year(r: SourceResult) -> str:
+    """current | unknown | past for stage 2 and the gate. Live Moodle text (the course page,
+    page modules) is what students see today: current unless proven past. Linked pages are
+    judged like files: by their own text, else by the server's Last-Modified date."""
+    year = r.year
+    if year != "past" and r.source.kind in LIVE_KINDS:
+        return "current"
+    return year
+
+
+def _excerpt(src: Source, pages: set[int], first: Sequence[int] = ()) -> str:
+    """Full text when short, else only the given pages (with their markers). Pages in `first`
+    (hand-in wording) are kept before the others when there are too many."""
+    if src.chars <= FULL_TEXT_LIMIT:
+        return src.render()
+    wanted = [p for p in src.pages if p.n in pages]
+    keep = {p.n for p in sorted(wanted, key=lambda p: (p.n not in first, p.n))[:EXCERPT_PAGES]}
+    return "\n\n".join(f"[page {p.n}]\n{p.text}" for p in wanted if p.n in keep)
+
+
 def assemble_prompt(ext: CourseExtraction) -> str:
     blocks: list[str] = []
     for r in ext.results:
-        if not (r.notes and r.notes.relevant) or r.year == "past":
-            continue
         s = r.source
+        if r.status in ("skipped", "error", "past_year") or not r.notes or r.year == "past":
+            continue
+        hits = handin_pages(s)
+        if not r.notes.relevant and not hits:
+            continue
         when = datetime.fromtimestamp(s.date, ATHENS).strftime("%Y-%m-%d") if s.date else "?"
         lines = [
             f'<source id="{s.id}">',
             f"Title: {s.title}",
-            f"Type: {r.notes.doc_type} ({s.kind}), Moodle date: {when}, year: {r.year}",
+            f"Type: {r.notes.doc_type} ({s.kind}), Moodle date: {when}, year: {source_year(r)}",
         ]
+        if s.section:
+            lines.append(f"Found in: {s.section}")
         if r.notes.year_evidence:
             lines.append(f"Year evidence: {r.notes.year_evidence}")
-        lines.append("Facts:")
-        for f in r.notes.facts:
-            date = f" [{f.when}]" if f.when else ""
-            lines.append(f'- p.{f.page} {f.kind}{date}: {f.text} | quote: "{f.quote}"')
-        if r.notes.doc_type in FULL_TEXT_TYPES and s.chars <= FULL_TEXT_LIMIT:
-            lines += ["Full text:", s.render()]
+        if r.notes.relevant:
+            lines.append("Facts:")
+            for f in r.notes.facts:
+                date = f" [{f.when}]" if f.when else ""
+                lines.append(f'- p.{f.page} {f.kind}{date}: {f.text} | quote: "{f.quote}"')
+        else:
+            lines.append("Facts: none noted, but the text has hand-in wording. Judge it yourself.")
+        pages = {f.page for f in r.notes.facts} | set(hits)
+        text = _excerpt(s, pages, hits)
+        if text:
+            lines += ["Text:" if s.chars <= FULL_TEXT_LIMIT else "Text (excerpt):", text]
         lines.append("</source>")
         blocks.append("\n".join(lines))
     if not blocks:
         return ""
     head = f"Course: {ext.course.fullname} ({ext.course.shortname})\n\n"
     return head + "\n\n".join(blocks)
+
+
+# ---------- the gate: the rule, enforced in code ----------
+
+
+def _verified(items: Any) -> bool:
+    """Any verified citation in a list of Items (dumped and verified)."""
+    return any(ref.get("verified") for item in items or [] for ref in item.get("sources") or [])
+
+
+def _cited_ids(obj: Any) -> set[str]:
+    """Source ids of every verified citation in a dumped tree."""
+    out: set[str] = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "sources" and isinstance(v, list):
+                out |= {str(r.get("source_id")) for r in v if r.get("verified")}
+            else:
+                out |= _cited_ids(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            out |= _cited_ids(v)
+    return out
+
+
+def gate(
+    projects: list[dict[str, Any]], results: list[SourceResult]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Keep only projects that meet the rule with verified proof; the rest become rejections.
+    The model is told the same rule; this makes it hold even when the model slips."""
+    years = {r.source.id: source_year(r) for r in results}
+    kept: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+
+    def reject(p: dict[str, Any], reason: str, detail: str) -> None:
+        refs = [ref for item in p.get("handin") or [] for ref in item.get("sources") or []]
+        if not refs:
+            refs = [r for item in p.get("instructions") or [] for r in item.get("sources") or []]
+        rejected.append(
+            {
+                "title": p.get("title", ""),
+                "reason": reason,
+                "detail": detail,
+                "sources": refs[:3],
+                "by": "gate",
+            }
+        )
+
+    for p in projects:
+        if not _verified(p.get("handin")):
+            reject(p, "no_handin", "No verified quote says this is handed in.")
+            continue
+        if not (_verified(p.get("instructions")) or _verified(p.get("deliverables"))):
+            reject(p, "not_yet", "Nothing to do yet: no instructions or deliverables.")
+            continue
+        if not any(years.get(sid) == "current" for sid in _cited_ids(p.get("handin"))):
+            # The order to hand something in must itself be this year's: an old exercise
+            # re-linked from a current lesson is not proof that anyone collects it now.
+            reject(p, "old", "The hand-in words come only from earlier or undated material.")
+            continue
+        if p.get("obligation") in ("required", "optional") and not _verified(
+            p.get("obligation_basis")
+        ):
+            p = {**p, "obligation": "unclear"}  # no verified words for it: do not claim it
+        kept.append(p)
+    return kept, rejected
 
 
 def load_cached[M: BaseModel](path: Path, model: type[M]) -> M | None:
@@ -720,27 +932,34 @@ def estimate_cost(exts: Sequence[CourseExtraction]) -> float:
         for _src, tokens in e.estimates:
             cost += price(SCREEN_MODEL, tokens, tokens // 20)
         if e.needs_assemble:
-            cost += STAGE2_ESTIMATE
+            cost += price(ASSEMBLE_MODEL, e.assemble_tokens, STAGE2_OUTPUT_TOKENS)
     return cost
 
 
-def _needs_stage2_from_cache(
+def _stage2_from_cache(
     cs: CourseSources, year: str, screen: list[Source], cache: Path
-) -> bool:
-    """When all stage 1 notes are cached, check whether the stage 2 result is also cached."""
+) -> tuple[bool, int]:
+    """(stage 2 due?, estimated input tokens). Stage 2 reads whole sources now, so the size
+    comes from the real prompt: exact when every stage 1 note is cached, else the cached part
+    plus each unscreened source that has hand-in words (those certainly reach stage 2)."""
     tmp = CourseExtraction(course=cs, year=year)
+    missing = 0
     for s in screen:
         notes = load_cached(cache / "notes" / f"{screen_key(year, cs, s)}.json", SourceNotes)
         if notes is None:
-            return True
+            missing += min(s.chars, FULL_TEXT_LIMIT) if handin_pages(s) else 500
+            continue
         tmp.results.append(SourceResult(s, "cached", notes, current=year))
     tmp.results.sort(key=lambda r: r.source.id)
     prompt = assemble_prompt(tmp)
-    if not prompt:
-        return False
     system = ASSEMBLE_SYSTEM.format(year=year)
+    tokens = int((len(system) + len(prompt) + missing) / CHARS_PER_TOKEN)
+    if missing:
+        return True, tokens
+    if not prompt:
+        return False, 0
     key = _key("assemble", PROMPT_VERSION, ASSEMBLE_MODEL, system, prompt)
-    return not (cache / "projects" / f"{key}.json").is_file()
+    return not (cache / "projects" / f"{key}.json").is_file(), tokens
 
 
 def extract_course(
@@ -780,12 +999,13 @@ def extract_course(
                 ext.estimate_tokens += tokens
         # Stage 2 can be due even with stage 1 cached (it failed before, a source vanished, etc.).
         previous = read_json(cdir / "extraction.json", {})
+        due, ext.assemble_tokens = _stage2_from_cache(cs, year, screen, cache)
         ext.needs_assemble = bool(
             ext.estimates
             or force
             or previous.get("errors")
             or previous.get("prompt_version") != PROMPT_VERSION
-            or _needs_stage2_from_cache(cs, year, screen, cache)
+            or due
         )
         return ext
 
@@ -828,7 +1048,9 @@ def extract_course(
         tree, ext.quotes_checked, ext.quotes_failed = verify_tree(
             [p.model_dump() for p in result.projects], by_id
         )
-        ext.projects = tree
+        ext.projects, gated = gate(tree, ext.results)
+        model_rejected, _, _ = verify_tree([r.model_dump() for r in result.rejected], by_id)
+        ext.rejected = [{**r, "by": "model"} for r in model_rejected] + gated
         ext.open_questions = result.open_questions
     write_extraction(cdir, ext, now)
     return ext
@@ -886,6 +1108,7 @@ def write_extraction(cdir: Path, ext: CourseExtraction, now: datetime) -> None:
         "models": {"screen": SCREEN_MODEL, "assemble": ASSEMBLE_MODEL},
         "prompt_version": PROMPT_VERSION,
         "projects": ext.projects,
+        "rejected": ext.rejected,
         "open_questions": ext.open_questions,
         "quotes": {"checked": ext.quotes_checked, "unverified": ext.quotes_failed},
         "errors": ext.errors,  # non-empty: projects are missing or incomplete
@@ -940,6 +1163,7 @@ def log_run(data_dir: Path, started: str, exts: list[CourseExtraction]) -> None:
                 {
                     "shortname": e.course.shortname,
                     "projects": len(e.projects),
+                    "rejected": len(e.rejected),
                     "unverified_quotes": e.quotes_failed,
                     "errors": e.errors,
                 }
