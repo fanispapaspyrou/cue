@@ -168,6 +168,70 @@ How we'll verify:
    first scheduled run writes a log in `data/logs/`, and `cue schedule uninstall` removes it.
 5. `scripts/check.sh` passes.
 
+## Phase 4 scope (planned 2026-12-03): the web app runs on real backend data
+Goal: on your own Mac, `cue serve` plus the UI show every project, deadline and change from
+Moodle, kept up to date by the hourly `cue check`, with nothing made up and nothing hosted
+publicly. One user (you); the site is local only. Multi-user and hosting stay in Phase 5.
+
+Already done by the frontend (2026-12-03): home with projects, events and hackathons; one page
+per project with sources and quotes; the calendar; "New" marks; the installable app;
+Download .md (`frontend/src/markdown.ts`). Until now Vite reads `backend/data` itself.
+
+In scope:
+1. **`cue serve`** (FastAPI + uvicorn, new dependencies: ask first). Read-only JSON from
+   `backend/data`, bound to 127.0.0.1 only, no login (single user, local):
+   - `GET /api/courses`: each course's `extraction.json` without the debug `sources` list; a
+     fetched course that was never extracted appears with `errors: ["not extracted"]` (the same
+     rule as `vite.config.ts` today).
+   - `GET /api/changes?since=30d&course=ID`: all courses' `changes.json` events, newest first,
+     each with `course` (id, shortname) and, for project events, `project_id`.
+   - `GET /api/status`: last check, last full fetch, courses waiting to extract, last errors, so
+     the UI can say "updated 12 minutes ago" or "last check failed".
+   - `GET /api/events`, `GET /api/hackathons`: the same files the UI reads today; 404 when absent.
+   Vite proxies `/api` to `cue serve` in dev; its built-in reader stays only as a fallback.
+2. **Stable project ids.** Each project in `extraction.json` gets `id`: a short hash of the course
+   id and the project's first title. When stage 2 renames a project that the diff matches as the
+   same work, the old id is kept (looked up in the previous extraction). Change events for a
+   project carry `project_id`. The UI keys teams, "seen" and "New" on it instead of its own
+   course+title id.
+3. **Change log in the UI.** On a project page: "What changed" (deadline moved, rule added, ...)
+   with the source link. On home: changes from the last 7 days, project changes first; raw Moodle
+   events (new file, activity renamed) in a per-course list. "New" uses the event id.
+4. **Freshness.** The UI shows when the data was last checked (`/api/status`) and says so when
+   the last check failed or is more than 2 hours old.
+5. **Running it daily.** `cue schedule install --every 60` (done in Phase 3) keeps data fresh; one
+   documented command starts `cue serve` and the UI. Optional: a launchd agent for `cue serve`.
+6. **Housekeeping from Phase 3.** Extract MathI and Math2 (new files); run the Phase 3
+   acceptance steps not yet done live (schedule install, replay on a copy of `data/`).
+
+Out of scope for Phase 4: hosting it anywhere public, real sign-in and shared teams (Phase 5);
+a source for events and hackathons (decide separately: who curates them, from where);
+web push when the app is closed; e-class.
+
+Decisions for you before building:
+- Add `fastapi` and `uvicorn` to the backend (the only new dependencies; no new external service).
+- Whether events and hackathons stay hand-written files for now (proposed) or need a source.
+
+How we'll verify:
+- pytest with FastAPI's TestClient on a made-up data folder: each endpoint's shape, 404s, a
+  course without extraction, `since`/`course` filters, no token or local paths in any response.
+- Unit tests: project ids stay the same across a reworded or renamed re-extraction and change
+  when the work is new.
+- Playwright (frontend e2e) against `cue serve` with the made-up data folder: home shows the
+  projects and this week's changes, a project page shows "What changed", the status line shows
+  the last check. Screenshots on desktop and phone.
+- Live: `cue serve` + `npm run dev` on real data; check that every visible deadline links to
+  its Moodle source and that a change from `cue changes` appears in the UI.
+
+## Acceptance test (Phase 4)
+1. `uv run cue serve` starts on 127.0.0.1; `curl localhost:<port>/api/courses` lists every
+   fetched course; `/api/changes?since=30d` matches `cue changes --since 30d`.
+2. `npm run dev` shows the same projects as before, now through `cue serve`, plus a "What changed"
+   list; Download .md still works.
+3. Re-extracting a course with `--force` keeps every project's `id` (no lost teams, no false "New").
+4. Stopping `cue check` for 3 hours makes the UI say the data is old.
+5. `scripts/check.sh` and `npm run e2e` pass.
+
 ## Data layout (`backend/data/`, git-ignored, never committed or rehosted)
 ```
 data/
@@ -204,11 +268,10 @@ data/
   Tests never call the API: the extractor takes a client interface that tests replace with a fake.
 - Link to Moodle for original files in any UI. Never rehost course files publicly.
 
-## Later phases (planned, not built)
+## Later phases
 2. **Extraction**: see "Phase 2 scope" above.
 3. **Change detection**: see "Phase 3 scope" above.
-4. **Web UI**: FastAPI + React. Project list, then one page per project (instructions, deadlines
-   with sources, change log, Download .md). Playwright e2e is added here.
+4. **Web UI**: see "Phase 4 scope" above.
    Frontend built 2026-12-03 (see `frontend/README.md`), with the scope widened to three parts:
    university projects, important events in Athens, and hackathons. Each announces new items and
    lets students find a team or people to go with. A calendar shows all three together. Reading needs no
@@ -218,11 +281,19 @@ data/
 5. **Multi-user**: @aueb.gr magic link, course selection, shared per-course fetching (fetched once,
    not per student), e-class via public announcement RSS
    (`/modules/announcements/rss.php?c=COURSECODE`), alerts.
+   Login direction (discussed 2026-12-03): students never handle Moodle tokens (the token is
+   not shown anywhere in eduportal; getting one needs a password request). The @aueb.gr email
+   proves AUEB, not the department, so students pick their department and courses; that is
+   acceptable because cue shows only short summaries with links that open only for enrolled
+   students. The real open question is the data source: one student's token fetching for
+   everyone is the main risk. Before opening cue to other students: ask DMST for an official
+   web service account and ask AUEB's DPO (dpo@aueb.gr) about the personal data in
+   announcements (names, student numbers). Never collect eduportal passwords.
 
 ## External services
 - DMST Moodle (edu.dmst.aueb.gr, Moodle 4.5) web services, mobile token. No CLI or MCP needed:
   the fetch command is the tool.
-- Later: Anthropic API, GitHub (gh CLI).
+- Anthropic API (Claude; `anthropic` SDK), GitHub (gh CLI). Phase 4 adds no external service.
 
 ## Risks
 - Token is a full mobile-app token for a personal account: leaking it exposes the account.
@@ -234,7 +305,7 @@ data/
   `section/filename`, sanitized, and a module-id suffix is added on collision.
 
 ## Milestones
-1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web UI. 5. Multi-user + e-class.
+1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web app on real backend data (planned). 5. Multi-user + e-class.
 
 ## Acceptance test (Phase 1)
 1. With a valid `.env`, run `uv run cue fetch`.
