@@ -659,3 +659,105 @@ def test_bad_supabase_url_does_not_stop_fetch_config(
     assert load_config(env).moodle_url == MOODLE
     with pytest.raises(ConfigError):
         load_supabase_config(env)
+
+
+def test_redact_pii_keeps_student_number_ranges_but_not_single_numbers() -> None:
+    # Real shapes from a MATLAB midterm announcement: a range names a group, not a person.
+    for text in (
+        "Τμήμα 1 (ΑΜ 8260001-8260034), 11:00",
+        "ΤΜΗΜΑ 1:8260001-8260034ΤΡΙΤΗ 1/12",
+        "από p3220001 έως p3220500",
+        "ΑΜ 8220001 – 8220250 Τρίτη",
+    ):
+        assert redact_pii(text) == text
+    # Single numbers next to a kept range are still removed.
+    out = redact_pii("ΑΜ 8260001-8260034 εκτός του 8260012 (p3220045)")
+    assert out.startswith("ΑΜ 8260001-8260034 εκτός του ")
+    assert "8260012" not in out and "3220045" not in out
+
+
+def test_redact_pii_does_not_keep_what_only_looks_like_a_range() -> None:
+    leaks = {
+        "8220048-8220056": ("8220048", "8220056"),  # too narrow: may be two students
+        "ΑΜ 8260034-8260001": ("8260034", "8260001"),  # descending
+        "Ομάδα: 8220045 - 8220112": ("8220045", "8220112"),  # no schedule label
+        "ΑΜ 8220045 to 12345678": ("8220045",),  # different length
+        "ΑΜ p3220045-f3220112": ("3220045", "3220112"),  # different prefix
+        "ΑΜ 8220045-8230112": ("8220045", "8230112"),  # different cohort
+        "ΑΜ p3220045-p3220112_omada3.pdf": ("3220045", "3220112"),  # inside a filename
+        "ΑΜ john_8220001-8220099@gmail.com": ("john_", "@gmail.com"),  # inside an email
+        "ΑΜ x+8220001-8220099@aueb.gr": ("@aueb.gr",),
+        "Τηλ 210 8203645 - 8203699": ("8203645",),  # a phone number
+        "Team 8220045 - 8220112": ("8220045", "8220112"),  # "am" inside a word is no label
+        "Exam 8220045-8220112": ("8220045", "8220112"),
+        "Program: p3220045 - p3220112": ("3220045", "3220112"),
+        "Email from 8220045 - 8220112": ("8220045", "8220112"),
+        "/Users/fanis_8220001-8220099/x": ("fanis",),  # a local path
+    }
+    for text, forbidden in leaks.items():
+        out = redact_pii(text)
+        for part in forbidden:
+            assert part not in out, f"{part!r} leaked from {text!r}: {out!r}"
+    # Filenames and URLs never keep a range.
+    assert "8260001" not in redact_pii("Τμήμα 1 (ΑΜ 8260001-8260034).pdf", keep_am_ranges=False)
+
+
+@respx.mock
+def test_failed_extraction_keeps_the_last_good_projects_and_a_clean_one_replaces_them(
+    tmp_path: Path,
+) -> None:
+    """A run that fails (API spending limit) writes no projects: publishing it must not delete
+    the hosted projects. The course still carries the errors so the UI flags it as stale."""
+    cdir = _course_dir(tmp_path)
+    good = _base_extraction()
+    write(cdir / "extraction.json", good)
+    write(cdir / "extractions" / "20261201T100000Z.json", good)
+    store = FakeSupabaseStore(expected_key=SECRET_KEY)
+    respx.route(url__startswith=f"{SUPABASE_URL}/rest/v1/").mock(side_effect=store.handler)
+    client = SupabaseClient(SUPABASE_URL, secret_key=SECRET_KEY)
+    try:
+        publish(client, tmp_path)
+        good_ids = set(store.tables["projects"])
+        assert len(good_ids) == 1
+
+        # An older failed run in history is skipped too: the newest error-free file wins.
+        write(cdir / "extractions" / "20261202T100000Z.json", {**good, "errors": ["old fail"]})
+        failed = {
+            **good,
+            "generated": "2026-12-03T10:00:00+00:00",
+            "errors": ["Anthropic API error: spending limit reached"],
+            "projects": [],
+            "open_questions": [],
+        }
+        write(cdir / "extraction.json", failed)
+        report = publish(client, tmp_path)
+        assert report.tables["projects"].deleted == 0
+        assert set(store.tables["projects"]) == good_ids
+        course = store.tables["courses"][7]
+        assert course["errors"] == ["Anthropic API error: spending limit reached"]
+        assert course["generated"] == good["generated"]  # the age of the projects shown
+
+        clean = json.loads(json.dumps(good))
+        clean["generated"] = "2026-12-04T10:00:00+00:00"
+        clean["projects"][0]["title"] = "Τελικό Project"
+        write(cdir / "extraction.json", clean)
+        write(cdir / "extractions" / "20261204T100000Z.json", clean)
+        report = publish(client, tmp_path)
+        assert report.tables["projects"].deleted == 1
+        assert len(store.tables["projects"]) == 1
+        assert set(store.tables["projects"]) != good_ids
+        assert [p["title"] for p in store.tables["projects"].values()] == ["Τελικό Project"]
+        assert store.tables["courses"][7]["errors"] == []
+    finally:
+        client.close()
+
+
+def test_failed_extraction_with_no_good_run_shows_its_errors_and_no_projects(
+    tmp_path: Path,
+) -> None:
+    cdir = _course_dir(tmp_path)
+    failed = {**_base_extraction(), "errors": ["Anthropic API error"], "projects": []}
+    write(cdir / "extraction.json", failed)
+    payload = build_publish_payload(tmp_path)
+    assert payload.projects == []
+    assert payload.courses[0]["errors"] == ["Anthropic API error"]

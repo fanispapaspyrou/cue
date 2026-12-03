@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { describe } from './change'
 import { type Item, projectOf, thisWeek } from './feed'
-import { NewMark, NotReady, Page, Row } from './parts'
+import { webUrl } from './markdown'
+import { Heading, NewMark, NotReady, Page } from './parts'
+import { Group } from './rows'
 import { useApp } from './state'
 import { useText } from './text'
 import { ago, athensWall, formatWall } from './time'
@@ -20,7 +22,7 @@ export function Freshness({ className }: { className: string }) {
       ? t.checkOld(ago(f.checkedAt, date, t.locale))
       : t.neverChecked
   return (
-    <p role="status" className={`font-semibold ${className}`}>
+    <p role="status" className={`notice ${className}`}>
       {line}
     </p>
   )
@@ -34,30 +36,38 @@ export function CheckedAt() {
   return at ? <p>{t.checkedAgo(ago(at, date, t.locale))}</p> : null
 }
 
-function Line({ change, project, fresh }: { change: ChangeEvent; project?: Item; fresh: boolean }) {
+/** What kind of change, what exactly, and where it is from. When it was found is on the right. */
+function Line({ change, project, fresh, to, children }: { change: ChangeEvent; project?: Item; fresh: boolean; to?: string; children?: ReactNode }) {
   const t = useText()
   const { label, detail } = describe(change, t, project?.title)
-  return (
+  const words = (
     <>
-      {fresh && <NewMark />}
-      <span className="font-semibold">{label}</span> {detail}
+      <span className="change-label">{label}</span> <span className="block">{detail}</span>
     </>
   )
-}
-
-function MoodleLink({ change, onOpen }: { change: ChangeEvent; onOpen?: () => void }) {
-  const t = useText()
-  if (!/^https?:\/\//.test(change.source.url)) return null
   return (
-    <a href={change.source.url} target="_blank" rel="noreferrer" className="link ml-3 whitespace-nowrap text-[0.9375rem]" onClick={onOpen}>
-      {t.openOriginal}
-    </a>
+    <li className="change">
+      {to ? (
+        <Link to={to} viewTransition className="cover block">
+          {words}
+        </Link>
+      ) : (
+        words
+      )}
+      <p className="change-found">
+        {fresh && <NewMark />}
+        <span>{formatWall(athensWall(new Date(change.detected)), t.locale, { day: 'numeric', month: 'short' })}</span>
+      </p>
+      <p className="change-more">
+        {children}
+        {!to && webUrl(change.source.url) && (
+          <a href={change.source.url} target="_blank" rel="noreferrer" className="link whitespace-nowrap">
+            {t.openOriginal}
+          </a>
+        )}
+      </p>
+    </li>
   )
-}
-
-function Found({ change }: { change: ChangeEvent }) {
-  const t = useText()
-  return <span className="whitespace-nowrap text-soft">{formatWall(athensWall(new Date(change.detected)), t.locale, { day: 'numeric', month: 'short' })}</span>
 }
 
 /** On a project's page: everything that changed about it this month. Seen once the page is open. */
@@ -73,26 +83,22 @@ export function ProjectChanges({ item }: { item: Item }) {
   if (changes.length === 0) return null
   return (
     <section>
-      <Row left={<h2 className="text-xl">{t.changes}</h2>}>
-        <ul className="space-y-1">
-          {changes.map((c) => (
-            <li key={c.id} className="py-2 text-lg">
-              <Line change={c} project={item} fresh={fresh.has(c.id)} /> <Found change={c} />
-              <MoodleLink change={c} />
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3">
-          <Link to="/changes" viewTransition className="link text-soft">
-            {t.allChanges}
-          </Link>
-        </p>
-      </Row>
+      <div className="part-head">
+        <h2 className="text-xl font-semibold">{t.changes}</h2>
+        <Link to="/changes" viewTransition className="link text-[0.9375rem] text-soft">
+          {t.allChanges}
+        </Link>
+      </div>
+      <ul className="rows">
+        {changes.map((c) => (
+          <Line key={c.id} change={c} project={item} fresh={fresh.has(c.id)} />
+        ))}
+      </ul>
     </section>
   )
 }
 
-/** On home, under the projects: what changed about them this week, and how much else changed. */
+/** On home: what changed about them this week, and how much else changed. */
 export function WeekChanges() {
   const t = useText()
   const { feed, date, isNewChange } = useApp()
@@ -105,24 +111,24 @@ export function WeekChanges() {
   const others = week.length - inProjects.length
   if (week.length === 0) return null
   return (
-    <div className="relative z-10 mt-6">
-      <p className="text-soft">{t.changedThisWeek}</p>
-      <ul className="mt-2 space-y-2">
-        {inProjects.slice(0, 3).map(({ c, project }) => (
-          <li key={c.id}>
-            <Link to={`/projects/${project.id}`} viewTransition className="link">
-              <Line change={c} project={project} fresh={isNewChange(c)} />
-            </Link>
-            <span className="text-soft"> · {project.title}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="mt-2">
-        <Link to="/changes" viewTransition className="link text-soft">
-          {others > 0 && inProjects.length <= 3 ? t.moodleUpdates(others) : t.allChanges}
+    <section>
+      <div className="part-head">
+        <h2 className="text-xl font-semibold">{t.changedThisWeek}</h2>
+        <Link to="/changes" viewTransition className="link text-[0.9375rem] text-soft">
+          {t.allChanges}
         </Link>
-      </p>
-    </div>
+      </div>
+      {inProjects.length > 0 && (
+        <ul className="rows">
+          {inProjects.slice(0, 3).map(({ c, project }) => (
+            <Line key={c.id} change={c} project={project} fresh={isNewChange(c)} to={`/projects/${project.id}`}>
+              {project.title}
+            </Line>
+          ))}
+        </ul>
+      )}
+      {others > 0 && <p className="mt-2 text-[0.9375rem] text-soft">{t.moodleUpdates(others)}</p>}
+    </section>
   )
 }
 
@@ -132,7 +138,7 @@ export function ChangesPage() {
   const { feed } = useApp()
   return (
     <Page title={t.changes}>
-      <h1 className="display mb-10 font-semibold">{t.changes}</h1>
+      <Heading>{t.changes}</Heading>
       {/* Mounted once the data is here, so what counts as new is read from real data. */}
       {feed ? <AllChanges changes={feed.changes} items={feed.items} /> : <NotReady />}
     </Page>
@@ -154,46 +160,35 @@ function AllChanges({ changes, items }: { changes: ChangeEvent[]; items: Item[] 
   return (
     <>
       {inProjects.length > 0 && (
-        <section className="mb-14">
-          <Row left={<h2 className="text-xl">{t.inProjects}</h2>}>
-            <ul className="space-y-3">
-              {inProjects.map((c) => {
-                const project = projectOf(c, items)
-                return (
-                  <li key={c.id} className="text-lg">
-                    <Line change={c} project={project} fresh={fresh.has(c.id)} /> <Found change={c} />
-                    <MoodleLink change={c} />
-                    <p className="text-[0.9375rem] text-soft">
-                      {project ? (
-                        <Link to={`/projects/${project.id}`} viewTransition className="link">
-                          {project.title}
-                        </Link>
-                      ) : (
-                        c.course.shortname
-                      )}
-                    </p>
-                  </li>
-                )
-              })}
-            </ul>
-          </Row>
-        </section>
+        <Group name={t.inProjects}>
+          <ul className="rows">
+            {inProjects.map((c) => {
+              const project = projectOf(c, items)
+              return (
+                <Line key={c.id} change={c} project={project} fresh={fresh.has(c.id)}>
+                  {project ? (
+                    <Link to={`/projects/${project.id}`} viewTransition className="link">
+                      {project.title}
+                    </Link>
+                  ) : (
+                    <span>{c.course.shortname}</span>
+                  )}
+                </Line>
+              )
+            })}
+          </ul>
+        </Group>
       )}
       {courses.map((course) => (
-        <section key={course} className="mb-12">
-          <Row left={<h2 className="text-xl">{`${t.onMoodle}: ${course}`}</h2>}>
-            <ul className="space-y-2">
-              {changes
-                .filter((c) => c.category !== 'project' && c.course.shortname === course)
-                .map((c) => (
-                  <li key={c.id} className="text-lg">
-                    <Line change={c} fresh={fresh.has(c.id)} /> <Found change={c} />
-                    <MoodleLink change={c} />
-                  </li>
-                ))}
-            </ul>
-          </Row>
-        </section>
+        <Group key={course} name={`${t.onMoodle}: ${course}`}>
+          <ul className="rows">
+            {changes
+              .filter((c) => c.category !== 'project' && c.course.shortname === course)
+              .map((c) => (
+                <Line key={c.id} change={c} fresh={fresh.has(c.id)} />
+              ))}
+          </ul>
+        </Group>
       ))}
     </>
   )

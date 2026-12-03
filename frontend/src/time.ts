@@ -49,6 +49,12 @@ export function exact(m: Moment, locale: string): string {
   return m.hasTime ? `${day}, ${formatWall(m.ms, locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}` : day
 }
 
+/** "Friday, 23:59": for next to a date that is already on screen. */
+export function dayAndTime(m: Moment, locale: string): string {
+  const day = formatWall(m.ms, locale, { weekday: 'long' })
+  return m.hasTime ? `${day}, ${formatWall(m.ms, locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}` : day
+}
+
 /** "12 minutes ago", "3 hours ago", "yesterday": how long ago a real moment (ms) was. */
 export function ago(ms: number, date: Date, locale: string): string {
   const minutes = Math.round((date.getTime() - ms) / 60_000)
