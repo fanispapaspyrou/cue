@@ -444,6 +444,22 @@ What was built (2026-12-03, by Antigravity, reviewed and fixed here):
   name breaks that link on purpose), local paths in error text, and the names of announcement
   reply authors, which are dropped.
 - Hosted API in `serve.py` (`create_hosted_app`), sign-in in `frontend/src/session.ts` and `login.tsx`.
+- **Semester Radar + AI Brief Pack UI redesign (2026-12-04):** repositioned the frontend around the
+  facts the pipeline gets reliably right rather than presenting AI checklists as a replacement for
+  professor PDFs.
+  - Per-student course filter stored on-device (`cue.hiddenCourses`, all courses on by default) so
+    students can hide courses they are not taking across Home, Projects, Changes and Calendar.
+  - Zero-project courses (e.g. Math I, Accounting) are now shown explicitly under "No project to
+    hand in" so coverage is transparent instead of vanishing silently.
+  - Home hides the 14-day `Fortnight` strip when there are no dated items in that window, and
+    surfaces recent raw Moodle updates (new files, announcements) alongside project changes.
+  - Project pages lead with `Required` / `Optional` pills (expandable to `obligation_basis` quotes),
+    one-click **Copy for AI** + **Download `.md`** (upgraded with an AI guide header, submission
+    rules and official Moodle brief links), a **How to hand in** block and deduplicated **Official
+    Moodle briefs** links in the sidebar. Detailed extracted checklists (`Deliverables`,
+    `Instructions`, `Rules`, `Grading`) are tucked inside a single collapsible breakdown drawer,
+    noisy course `open_questions` are dropped from project pages, and browser-only "Find a team"
+    (`Together`) is deferred on project pages until shared teams ship in Phase 5b.
 
 One-time setup on the Supabase project (dashboard; not in a migration):
 1. Apply the migration (SQL editor, or `supabase db push` once the CLI is linked).

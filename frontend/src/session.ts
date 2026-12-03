@@ -124,7 +124,7 @@ export async function deleteAccount(email: string, token: string | null = state.
     }
   }
   const { me, groups } = personalKeys(email)
-  forget(me, groups, 'cue.email')
+  forget(me, groups, 'cue.email', 'cue.hiddenCourses')
   await clearSaved()
   if (supabase) {
     await supabase.auth.signOut({ scope: 'local' }).catch(() => {})

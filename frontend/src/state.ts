@@ -16,6 +16,10 @@ export interface AppState {
   isNew: (item: Item) => boolean
   isNewChange: (change: ChangeEvent) => boolean
   markOpened: (id: string) => void
+  hiddenCourses: number[]
+  isCourseVisible: (courseId: number) => boolean
+  toggleCourse: (courseId: number) => void
+  showAllCourses: () => void
   toggleLang: () => void
 }
 
