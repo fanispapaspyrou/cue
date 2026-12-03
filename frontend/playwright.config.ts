@@ -1,8 +1,17 @@
 import { defineConfig, devices } from '@playwright/test'
+import { fakeSupabaseSession, SUPABASE_STORAGE_KEY, TEST_SUPABASE_KEY, TEST_SUPABASE_URL } from './e2e/fixtures'
 
 const signedIn = {
   cookies: [],
-  origins: [{ origin: 'http://localhost:4179', localStorage: [{ name: 'cue.email', value: '"p3000000@aueb.gr"' }, { name: 'cue.entered', value: 'true' }] }],
+  origins: [
+    {
+      origin: 'http://localhost:4179',
+      localStorage: [
+        { name: SUPABASE_STORAGE_KEY, value: JSON.stringify(fakeSupabaseSession()) },
+        { name: 'cue.entered', value: 'true' },
+      ],
+    },
+  ],
 }
 
 export default defineConfig({
@@ -24,7 +33,11 @@ export default defineConfig({
     {
       command: 'npm run build && npm run preview -- --port 4179 --strictPort',
       url: 'http://localhost:4179',
-      env: { CUE_API: 'http://127.0.0.1:4180' },
+      env: {
+        CUE_API: 'http://127.0.0.1:4180',
+        VITE_SUPABASE_URL: TEST_SUPABASE_URL,
+        VITE_SUPABASE_PUBLISHABLE_KEY: TEST_SUPABASE_KEY,
+      },
     },
   ],
 })

@@ -178,3 +178,35 @@ export function testStatus(date: Date): Status {
   const at = new Date(date.getTime() - 10 * 60_000).toISOString()
   return { last_check: at, last_attempt: at, last_result: 'ok' }
 }
+
+/** Fake Supabase config & session for tests only (never hits the network). */
+export const TEST_SUPABASE_URL = 'https://supabase.test'
+export const TEST_SUPABASE_KEY = 'sb_publishable_test'
+export const TEST_ACCESS_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJlbWFpbCI6InAzMDAwMDAwQGF1ZWIuZ3IifQ.fake'
+export const SUPABASE_STORAGE_KEY = 'cue.supabase.auth'
+
+export function fakeSupabaseUser(email = 'p3000000@aueb.gr') {
+  return {
+    id: '00000000-0000-0000-0000-000000000001',
+    aud: 'authenticated',
+    role: 'authenticated',
+    email,
+    email_confirmed_at: '2026-12-01T10:00:00Z',
+    app_metadata: { provider: 'email', providers: ['email'] },
+    user_metadata: {},
+    created_at: '2026-12-01T10:00:00Z',
+    updated_at: '2026-12-01T10:00:00Z',
+  }
+}
+
+export function fakeSupabaseSession(email = 'p3000000@aueb.gr', token = TEST_ACCESS_TOKEN) {
+  const now = Math.floor(Date.now() / 1000)
+  return {
+    access_token: token,
+    refresh_token: 'fake-refresh-token',
+    expires_in: 86_400,
+    expires_at: now + 86_400,
+    token_type: 'bearer',
+    user: fakeSupabaseUser(email),
+  }
+}

@@ -257,6 +257,106 @@ How we'll verify:
 4. Stopping `cue check` for 3 hours makes the UI say the data is old.
 5. `scripts/check.sh` and `npm run e2e` pass.
 
+## Phase 5a scope (planned 2026-12-03): hosted data behind @aueb.gr sign-in
+Goal: the Vercel site shows the same projects, deadlines and changes as `cue serve`, to anyone
+signed in with an @aueb.gr email, while fetching and extraction keep running on the developer's
+Mac. Nothing about how data is fetched changes.
+
+In scope:
+1. **Supabase** (new external service; CLI `supabase`, official MCP server for inspection). One
+   project. Schema as SQL migrations in `supabase/migrations/` (committed): `courses`,
+   `projects`, `changes`, `status`, `events`, `hackathons`. Row-level security on every table:
+   `select` only for signed-in users whose email ends in `@aueb.gr`; no client writes. The project
+   does not grant new tables to the Data API automatically, so each migration grants explicitly:
+   `select` to `authenticated`, writes to `service_role`, nothing to `anon`.
+2. **`cue publish`** (backend CLI). Uploads to Supabase what `/api/*` returns today, built by the
+   same functions `cue serve` uses: each course's extraction without `sources`, the change log,
+   the status. Upserts, so a re-run changes nothing. Before upload, quotes and summaries go
+   through a redaction pass for student numbers, email addresses and phone numbers. Never
+   uploads files, extracted text, snapshots, caches or the Moodle token. Uses `SUPABASE_URL` and
+   the Supabase secret key `SUPABASE_SECRET_KEY` from the local `.env`; never printed, logged or saved.
+   `cue check --publish` publishes after a successful check, so the hourly schedule keeps the
+   hosted site fresh.
+3. **Hosted API.** On Vercel, `vercel_app` reads from Supabase instead of `data/`, with the same
+   response shapes, so the UI needs no second code path. Every `/api/*` call must carry the
+   user's Supabase session (`Authorization: Bearer`); the backend forwards it to Supabase, so
+   row-level security decides, and answers 401 without it. Vercel holds no secret key.
+   `cue serve` on the Mac is unchanged and needs no login.
+4. **Sign-in.** `login.tsx` sends a Supabase magic link (`@supabase/supabase-js`, new frontend
+   dependency) and accepts only @aueb.gr addresses; a Supabase "before user created" hook
+   rejects other domains server-side too. The landing page stays public; course data needs a
+   session. Signing out clears it. "Delete account" calls `DELETE /api/me`, which invokes a
+   `SECURITY DEFINER` Postgres RPC (`public.delete_my_account()`) with the caller's own Bearer
+   token so Vercel deletes the signed-in Supabase user without holding `SUPABASE_SECRET_KEY`.
+5. **Vercel env vars**: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (backend), and the same two as
+   `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` (frontend build). Never `MOODLE_TOKEN`,
+   `ANTHROPIC_API_KEY` or the Supabase secret key.
+
+Implementation notes (Phase 5a):
+- `cue publish` also syncs `events.json` and `hackathons.json` when present in `data/`, reads
+  existing remote rows before writing so unchanged rows are skipped (reporting 0 changed rows),
+  and `cue schedule install --publish` passes `--publish` to `cue check`.
+- When `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are unset (local `cue serve`),
+  the frontend stays in no-login local mode; when set, signed-out visitors see only the landing
+  page on `/` and deep links redirect to `/login`.
+- Email domain matching (`is_aueb_email` in SQL and `auebEmail` in the frontend) requires
+  strictly `@aueb.gr` (not subdomains like `@dmst.aueb.gr`).
+
+Out of scope for 5a (Phase 5b): shared teams (`/api/groups`), per-student course selection,
+e-class RSS, alerts and web push, an official DMST data source.
+
+Decisions (2026-12-03):
+- Supabase for sign-in and storage: one service gives magic links, Postgres and row-level security.
+- Any @aueb.gr email may sign in now, before the DMST and DPO answers listed under "Later phases".
+  The developer accepts that data fetched with their personal token is shown to other students.
+  Mitigations: only summaries, deadlines and short quotes with Moodle links are published (links
+  open only for enrolled students), the redaction pass above, and no course files ever.
+- Reading course data now needs sign-in (the Phase 4 UI let anyone read): a public site must not
+  show course content to the whole internet.
+
+How we'll verify:
+- pytest: `cue publish` sends the right rows (Supabase mocked with respx, no network), sends
+  nothing from `files/`, `snapshots/` or `cache/`, never the Moodle token or secret key, and the
+  redaction pass removes student numbers, emails and phones. A second publish sends identical rows.
+- pytest: the hosted API answers 401 without a session, forwards the bearer token, and returns
+  the same shapes as `cue serve` for the same data.
+- SQL: an RLS test (`supabase test db`, pgTAP) shows a non-@aueb.gr user and an anonymous user
+  read nothing.
+- vitest + Playwright: login rejects a non-aueb address, shows "check your email", signed-out
+  visitors see the landing page and no course data, signed-in visitors see projects (Supabase
+  faked in `frontend/e2e/fixtures.ts`). Screenshots on desktop and phone.
+- Live: `cue publish` against the real Supabase project, then sign in on the Vercel preview with
+  an @aueb.gr address and see the same projects as `cue serve`.
+
+What was built (2026-12-03, by Antigravity, reviewed and fixed here):
+- `supabase/migrations/20261203000000_phase5a.sql`: the six tables, explicit grants, RLS through
+  `public.is_aueb_member()` (reads `auth.users`: the account must exist, have a confirmed email
+  and be @aueb.gr; the JWT's email claim alone is not trusted), the sign-up hook function, and
+  `delete_my_account()` (security definer, deletes only the caller). pgTAP tests in
+  `supabase/tests/rls.sql`.
+- `cue publish` / `cue check --publish` (`backend/src/cue/publish.py`, `supabase.py`). It refuses
+  to publish when no course is extracted (that would delete every hosted course and, by cascade,
+  the change history). Redaction also covers `source_id`, file URLs (a student number in a file
+  name breaks that link on purpose), local paths in error text, and the names of announcement
+  reply authors, which are dropped.
+- Hosted API in `serve.py` (`create_hosted_app`), sign-in in `frontend/src/session.ts` and `login.tsx`.
+
+One-time setup on the Supabase project (dashboard; not in a migration):
+1. Apply the migration (SQL editor, or `supabase db push` once the CLI is linked).
+2. Authentication → Hooks → "Before user created": Postgres function
+   `public.hook_before_user_created`. Without it, the domain is checked only by the app and RLS.
+3. Authentication → Providers → Email: "Confirm email" on. Sign-in is by magic link only.
+4. URL configuration: Site URL = the Vercel URL; redirect URLs include `http://localhost:5173/**`
+   and the Vercel preview pattern.
+
+## Acceptance test (Phase 5a)
+1. `uv run cue publish` exits 0; a second run reports 0 changed rows.
+2. Signed out, `curl https://<vercel-url>/api/courses` returns 401; the site shows only the landing page.
+3. Signing in with a non-@aueb.gr email is refused; with an @aueb.gr email the magic link signs in
+   and the projects match `cue serve`.
+4. `cue check --publish` after a Moodle change makes that change appear on the hosted site.
+5. `scripts/check.sh` and `npm run e2e` pass.
+
 ## Data layout (`backend/data/`, git-ignored, never committed or rehosted)
 ```
 data/
@@ -303,7 +403,7 @@ data/
    login; joining a team does. Still missing: FastAPI, showing the change log (the backend writes `changes.json` since Phase 3),
    a source for events and hackathons, real sign-in (the login page takes an aueb.gr email but does not check it yet) and shared teams (both Phase 5), and push
    notifications when cue is closed.
-5. **Multi-user**: @aueb.gr magic link, course selection, shared per-course fetching (fetched once,
+5. **Multi-user**: 5a (hosted data and @aueb.gr sign-in) is planned above. 5b: course selection, shared per-course fetching (fetched once,
    not per student), e-class via public announcement RSS
    (`/modules/announcements/rss.php?c=COURSECODE`), alerts.
    Login direction (discussed 2026-12-03): students never handle Moodle tokens (the token is
@@ -321,6 +421,8 @@ data/
 - Anthropic API (Claude; `anthropic` SDK), GitHub (gh CLI). Phase 4 adds no external service.
 - Vercel hosting (vercel.json services; Vercel CLI `vercel` via `npx vercel`, not installed). Hosts
   the UI and an API with no data until Phase 5.
+- Supabase (Phase 5a): sign-in and Postgres. CLI `supabase` (migrations, local stack, `supabase
+  test db`) and the official Supabase MCP server for inspecting the project. Neither installed yet.
 
 ## Risks
 - Token is a full mobile-app token for a personal account: leaking it exposes the account.
@@ -332,7 +434,7 @@ data/
   `section/filename`, sanitized, and a module-id suffix is added on collision.
 
 ## Milestones
-1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web app on real backend data (built 2026-12-03; live acceptance steps 3-4 below still open). 5. Multi-user + e-class.
+1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web app on real backend data (built and merged 2026-12-03, deployed on Vercel without data; live acceptance steps 3-5 still open). 5a. Hosted data + @aueb.gr sign-in (built 2026-12-03; Supabase setup and live acceptance steps open). 5b. Teams, course selection, e-class, alerts.
 
 ## Acceptance test (Phase 1)
 1. With a valid `.env`, run `uv run cue fetch`.

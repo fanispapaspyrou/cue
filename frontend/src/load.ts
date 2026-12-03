@@ -2,9 +2,13 @@ import type { Data } from './feed'
 import { parseWall } from './time'
 import type { AthensEvent, ChangeEvent, Course, Group, Hackathon, Status } from './types'
 
+export class UnauthorizedError extends Error {}
+
 /** JSON from the API, or null when that part of the API does not exist yet. */
-async function getJson(path: string): Promise<unknown> {
-  const res = await fetch(`/api/${path}`, { cache: 'no-store', signal: AbortSignal.timeout(15_000) })
+async function getJson(path: string, token?: string | null): Promise<unknown> {
+  const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {}
+  const res = await fetch(`/api/${path}`, { cache: 'no-store', headers, signal: AbortSignal.timeout(15_000) })
+  if (res.status === 401) throw new UnauthorizedError(`GET /api/${path}: 401`)
   // A static host answers unknown paths with index.html: that is also "does not exist".
   const isJson = res.headers.get('content-type')?.includes('json') ?? false
   if (res.status === 404 || (res.ok && !isJson)) return null
@@ -13,8 +17,8 @@ async function getJson(path: string): Promise<unknown> {
 }
 
 /** A list from the API, or null when that part of the API does not exist yet. */
-async function get(path: string): Promise<unknown[] | null> {
-  const list = await getJson(path)
+async function get(path: string, token?: string | null): Promise<unknown[] | null> {
+  const list = await getJson(path, token)
   if (list !== null && !Array.isArray(list)) throw new Error(`GET /api/${path}: not a list`)
   return list
 }
@@ -97,32 +101,36 @@ function readGroup(x: unknown): Group | null {
   return { id: text(x.id), item_id: text(x.item_id), people, note: text(x.note) }
 }
 
-/** Loads everything. Only courses may fail the whole load: a broken events list must never take the
- *  deadlines down with it, so the others keep what they had and are named in `problems`. */
-export async function loadData(before: Data | null): Promise<Data> {
+/** Loads everything. Only courses (or a 401) may fail the whole load: a broken events list must
+ *  never take the deadlines down with it, so the others keep what they had and are named in `problems`. */
+export async function loadData(before: Data | null, token?: string | null): Promise<Data> {
   const problems: Data['problems'] = []
 
   async function optional<T>(name: Data['problems'][number], read: (x: unknown) => T | null, old: T[], path: string = name) {
     try {
-      const raw = (await get(path)) ?? []
+      const raw = (await get(path, token)) ?? []
       const good = raw.map(read).filter((x) => x !== null)
       if (good.length < raw.length) problems.push(name)
       return good
-    } catch {
+    } catch (err) {
+      if (err instanceof UnauthorizedError) throw err
       problems.push(name)
       return old
     }
   }
 
   const [courses, events, hackathons, groups, changes, status] = await Promise.all([
-    get('courses') as Promise<Course[] | null>,
+    get('courses', token) as Promise<Course[] | null>,
     optional('events', readEvent, before?.events ?? []),
     optional('hackathons', readHackathon, before?.hackathons ?? []),
     optional('groups', readGroup, before?.groups ?? []),
     // A month: home shows the last week, a project page everything that month.
     optional('changes', readChange, before?.changes ?? [], 'changes?since=30d'),
     // Without it the app cannot tell how old the data is, so it says nothing rather than guess.
-    getJson('status').then(readStatus, () => before?.status ?? null),
+    getJson('status', token).then(readStatus, (err) => {
+      if (err instanceof UnauthorizedError) throw err
+      return before?.status ?? null
+    }),
   ])
   // Courses that were there a moment ago did not stop existing.
   if (courses === null && before?.courses) throw new Error('the backend went away')
