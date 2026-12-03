@@ -1,9 +1,7 @@
-import { useState } from 'react'
 import { Link } from 'react-router'
 import { useApp } from './state'
 import { type Section, sections } from './feed'
-import { Account, BellButton, Context, Incomplete, Logo, NewMark, Nothing, NotReady, Row, Stale, ThemeButton, Title, When } from './parts'
-import { askToInstall, installWay, useInstalled } from './install'
+import { Account, BellButton, CalendarIcon, Context, Download, Incomplete, Logo, NewMark, Nothing, NotReady, Row, Stale, ThemeButton, Title, When } from './parts'
 import { useText } from './text'
 import { exact, formatWall } from './time'
 
@@ -19,12 +17,14 @@ export function Home() {
           <Logo className="size-9" />
           <span className="sr-only">cue</span>
         </h1>
-        <div className="flex items-center gap-x-5 max-[23rem]:gap-x-3">
-          <span className="text-soft max-sm:hidden">
+        <div className="flex items-center gap-x-4 max-[23rem]:gap-x-2.5 sm:gap-x-5">
+          <span className="text-soft max-lg:hidden">
             {formatWall(now, t.locale, { weekday: 'long', day: 'numeric', month: 'long' })}
           </span>
-          <Link to="/calendar" viewTransition className="link font-semibold">
-            {t.calendar}
+          <Download />
+          <Link to="/calendar" viewTransition className="tap font-semibold">
+            <CalendarIcon />
+            <span className="link max-sm:sr-only">{t.calendar}</span>
           </Link>
           <BellButton />
           <ThemeButton />
@@ -92,27 +92,10 @@ function Footer() {
     <footer
       className="flex flex-wrap items-center gap-x-8 gap-y-3 px-(--gutter) pb-5 text-[0.9375rem] text-soft"
     >
-      <Download />
       {feed?.readAt && <p>{t.readAt(exact({ ms: feed.readAt, hasTime: true }, t.locale))}</p>}
       <button type="button" className="link sm:ml-auto" onClick={toggleLang}>
         {t.otherLanguage}
       </button>
     </footer>
-  )
-}
-
-/** Installs cue, or says how where the browser will not let a page do it. Gone once installed. */
-function Download() {
-  const t = useText()
-  const installed = useInstalled()
-  const [byHand, setByHand] = useState(false)
-  if (installed) return null
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <button type="button" className="button" onClick={() => setByHand(!askToInstall())}>
-        {t.install}
-      </button>
-      <p role="status">{byHand && <span className="appear block text-ink">{t.installBy[installWay()]}</span>}</p>
-    </div>
   )
 }

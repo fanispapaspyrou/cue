@@ -21,8 +21,8 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 
 ## Design rules
 
-- **The best UI is no UI.** Home is three parts with the next thing in each. No cards, icons or
-  menus. Anything more appears only when asked for.
+- **The best UI is no UI.** Home is three parts with the next thing in each. No cards or
+  menus, and icons only at the top right. Anything more appears only when asked for.
 - **White first, ciel second.** White is the page. Ciel is for what matters: "New", buttons, today, the
   open tab and things in the calendar. Parts of cue do not get their own colours. The dark mode button
   swaps white for charcoal and keeps the same ciel. White is the default, whatever the device prefers. Everything
@@ -36,8 +36,10 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 - **Every fact opens** to the professor's exact words and a link to Moodle. Unverified quotes are
   flagged on the line itself, and an unsure date is flagged wherever it appears. Course files are never hosted here.
 - **"New"** shows for a week after something comes out, until opened.
-- **The top right is for you**: notifications (the bell, filled when on), dark mode, and your account. On
-  phones these are on home only. Deleting your account takes a second press, and focus lands on Cancel.
+- **The first visit** to `/` shows the landing page (`src/landing.tsx`): download the app, or continue in the
+  browser. It is seen once, never in the installed app, and links to anything else skip it.
+- **The top right is for you**: "Download now" until cue is installed, notifications (the bell, filled when
+  on), dark mode, and your account. On phones these are on home only, as icons. Deleting your account takes a second press, and focus lands on Cancel.
 - **Old data says so.** Without a connection cue shows the copy from last time, with its date at the top.
 - **Motion only explains. The logo draws itself once per visit, then it, the open tab's line and the
   title you tapped travel between pages. Months come from the side you head to, quotes unfold, and dark
@@ -49,8 +51,10 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 
 ## The installed app (PWA)
 
-- `public/manifest.webmanifest` and `public/icons/` make it installable. "Download now" on home opens the
-  browser's install window, or says how to do it by hand in Safari and Firefox (`src/install.ts`). It is gone once installed.
+- `public/manifest.webmanifest` and `public/icons/` make it installable. "Download now" opens the
+  browser's install window, or says how to do it by hand in Safari and Firefox (`src/install.ts`). It is gone once installed. Chrome and
+  Edge remember it in normal tabs too, until they offer to install cue again. Safari and Firefox never say
+  when an app is removed, so there the button only goes away inside the app.
 - `src/sw.js` keeps the app's own files. The build adds the file list and a version (`vite.config.ts`). It
   never touches `/api`: the app keeps its last good data itself (`src/saved.ts`), so it knows when it is old.
 - It only runs in a build: try it with `npm run build && npm run preview`. Anywhere but localhost, it needs https.

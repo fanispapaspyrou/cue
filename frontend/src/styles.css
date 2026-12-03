@@ -130,6 +130,36 @@
   .button:hover {
     background: color-mix(in oklab, var(--accent) 82%, var(--ink));
   }
+  .button.small {
+    min-height: 2.125rem;
+    padding: 0.25rem 0.75rem;
+    font-size: 0.9375rem;
+    white-space: nowrap;
+    @media (width < 23rem) {
+      padding-inline: 0.5rem;
+      font-size: 0.8125rem;
+    }
+  }
+  /* Small to look at, big enough for a thumb. */
+  .tap {
+    position: relative;
+  }
+  .tap::after {
+    content: '';
+    position: absolute;
+    inset: -0.625rem -0.4rem;
+  }
+  .landing-title {
+    font-size: clamp(2.125rem, 1.3rem + 3.6vw, 4.25rem);
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    font-variation-settings: 'FLAR' 100;
+    text-wrap: balance;
+    /* A phone held sideways, or a very small one. */
+    @media (height < 32rem) {
+      font-size: 1.75rem;
+    }
+  }
   .field {
     width: 100%;
     min-height: 2.75rem;

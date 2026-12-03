@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link, NavLink, useLocation, useViewTransitionState } from 'react-router'
 import { useApp } from './state'
 import { type Item, nextLabel, type Section, sections, warning, whenExact, whenWords } from './feed'
-import { installWay } from './install'
+import { askToInstall, installWay, useInstalled } from './install'
+import { say } from './note'
 import { useNotify } from './notify'
 import { useEmail } from './session'
 import { useDark } from './theme'
@@ -20,7 +21,7 @@ export function Logo({ className }: { className: string }) {
 }
 
 /** Only for narrow screens, where the word does not fit. */
-function CalendarIcon() {
+export function CalendarIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <rect x="4" y="5.5" width="16" height="15" rx="3" />
@@ -34,7 +35,7 @@ export function ThemeButton({ className = '' }: { className?: string }) {
   const t = useText()
   const [dark, toggle] = useDark()
   return (
-    <button type="button" aria-label={t.darkMode} aria-pressed={dark} title={t.darkMode} onClick={(e) => toggle(e.currentTarget)} className={className}>
+    <button type="button" aria-label={t.darkMode} aria-pressed={dark} title={t.darkMode} onClick={(e) => toggle(e.currentTarget)} className={`tap ${className}`}>
       <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         {dark ? (
           <>
@@ -49,34 +50,34 @@ export function ThemeButton({ className = '' }: { className?: string }) {
   )
 }
 
-/** Filled when on. A press says once, in words, what it did. */
+/** Filled when on. */
 export function BellButton({ className = '' }: { className?: string }) {
   const t = useText()
   const { on, toggle } = useNotify()
-  const [note, setNote] = useState('')
-  useEffect(() => {
-    if (!note) return
-    const hide = setTimeout(() => setNote(''), 6000)
-    return () => clearTimeout(hide)
-  }, [note])
-
   const press = async () => {
     const result = await toggle()
-    if (result === 'unsupported') setNote(installWay() === 'iphone' ? t.bell.iphone : t.bell.unsupported)
-    else setNote(result === 'unanswered' ? '' : t.bell[result])
+    if (result === 'unsupported') say(installWay() === 'iphone' ? t.bell.iphone : t.bell.unsupported)
+    else say(result === 'unanswered' ? '' : t.bell[result])
   }
   return (
-    <>
-      <button type="button" aria-label={t.notify} aria-pressed={on} title={t.notify} onClick={() => void press()} className={className}>
-        <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15Z" fill={on ? 'var(--accent)' : 'none'} />
-          <path d="M10 21h4" />
-        </svg>
-      </button>
-      <p role="status" className="fixed top-14 right-(--gutter) z-30 max-w-72 text-[0.9375rem]">
-        {note && <span className="appear block rounded-lg border border-line bg-raised px-4 py-3">{note}</span>}
-      </p>
-    </>
+    <button type="button" aria-label={t.notify} aria-pressed={on} title={t.notify} onClick={() => void press()} className={`tap ${className}`}>
+      <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15Z" fill={on ? 'var(--accent)' : 'none'} />
+        <path d="M10 21h4" />
+      </svg>
+    </button>
+  )
+}
+
+/** Installs cue, or says how where the browser will not let a page do it. Gone once installed. */
+export function Download({ className = '' }: { className?: string }) {
+  const t = useText()
+  const installed = useInstalled()
+  if (installed) return null
+  return (
+    <button type="button" className={`button small tap ${className}`} onClick={() => say(askToInstall() ? '' : t.installBy[installWay()])}>
+      {t.install}
+    </button>
   )
 }
 
@@ -92,18 +93,29 @@ export function Stale({ className }: { className: string }) {
   )
 }
 
+function PersonIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20.5c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5" />
+    </svg>
+  )
+}
+
 /** Sign in, or your account. Signing in comes back to the page you were on. */
 export function Account({ className = '' }: { className?: string }) {
   const t = useText()
   const { pathname } = useLocation()
   const [email] = useEmail()
   return email ? (
-    <Link to="/account" viewTransition className={`link ${className}`}>
-      {t.account}
+    <Link to="/account" viewTransition className={`tap ${className}`}>
+      <PersonIcon />
+      <span className="link max-sm:sr-only">{t.account}</span>
     </Link>
   ) : (
-    <Link to="/login" viewTransition state={{ from: pathname }} className={`link ${className}`}>
-      {t.signIn}
+    <Link to="/login" viewTransition state={{ from: pathname }} className={`tap ${className}`}>
+      <PersonIcon />
+      <span className="link max-sm:sr-only">{t.signIn}</span>
     </Link>
   )
 }
@@ -139,9 +151,12 @@ export function Page({ title, children }: { title: string; children: ReactNode }
           )}
         </NavLink>
         {/* Narrow screens have no room for these here. They are on home. */}
-        <BellButton className="ml-auto max-sm:hidden" />
-        <ThemeButton className="max-sm:hidden" />
-        <Account className="self-center max-md:hidden" />
+        <div className="ml-auto flex items-center gap-x-5 max-sm:hidden">
+          <Download className="max-lg:hidden" />
+          <BellButton />
+          <ThemeButton />
+          <Account className="max-md:hidden" />
+        </div>
       </nav>
       <main tabIndex={-1} className="flex-1 overflow-x-clip px-(--gutter) pt-10 pb-20 outline-none sm:pt-16">
         <Stale className="mb-6" />

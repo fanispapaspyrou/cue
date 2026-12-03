@@ -29,7 +29,7 @@ test('opens without internet with what it last read, and says it is old', async 
   await expect(page.getByText(/^No connection/)).toHaveCount(0)
 })
 
-test('the download button opens the install window, and explains itself where there is none', async ({ page }) => {
+test('the download button opens the install window, and explains itself where there is none', async ({ page, browserName }) => {
   await page.goto('/')
   const download = page.getByRole('button', { name: 'Download now' })
   await page.evaluate(() => {
@@ -38,8 +38,34 @@ test('the download button opens the install window, and explains itself where th
   })
   await download.click()
   await expect(page.locator('body')).toHaveAttribute('data-asked')
+  await page.getByRole('button', { name: 'Notifications' }).click()
   await download.click()
+  // One message at a time: the bell's never covers this one.
   await expect(page.getByText(/Home screen|Dock|Firefox/i)).toBeVisible()
+  await expect(page.locator('p[role=status] .appear')).toHaveCount(1)
+  // Once installed it is gone, also from the normal browser later.
   await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')))
   await expect(download).toHaveCount(0)
+  if (browserName !== 'chromium') return // Others never say when it is removed, so it is not remembered.
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Calendar' })).toBeVisible()
+  await expect(download).toHaveCount(0)
+})
+
+test.describe('the first visit', () => {
+  test.use({ storageState: { cookies: [], origins: [] }, locale: 'el-GR' })
+  test('offers the app or the browser, once', async ({ page }) => {
+    for (const [width, height] of [[320, 480], [390, 640], [740, 340], [1280, 640]] as const) {
+      await page.setViewportSize({ width, height })
+      await page.goto('/')
+      await expect(page.getByRole('button', { name: 'Κατέβασε την εφαρμογή' })).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole('button', { name: 'Συνέχισε στον browser' })).toBeInViewport({ ratio: 1 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+    }
+    await page.getByRole('button', { name: 'Συνέχισε στον browser' }).click()
+    await expect(page.getByRole('heading', { level: 3 })).toHaveCount(3)
+    await expect(page.getByRole('main')).toBeFocused()
+    await page.goto('/')
+    await expect(page.getByRole('heading', { level: 3 })).toHaveCount(3)
+  })
 })

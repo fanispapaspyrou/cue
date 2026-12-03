@@ -39,6 +39,12 @@ const en = {
     unsupported: "This browser can't show notifications.",
   },
   install: 'Download now',
+  landing: {
+    title: 'Everything you have to do, soonest first.',
+    what: 'University projects, events in Athens and hackathons, on one page.',
+    download: 'Download the app',
+    browser: 'Continue in browser',
+  },
   installBy: {
     iphone: 'Press Share, then "Add to Home Screen".',
     mac: 'In the menu bar, press File, then "Add to Dock".',
@@ -158,7 +164,13 @@ const el: typeof en = {
     iphone: 'Σε iPhone και iPad, κατέβασε πρώτα το cue. Μετά άνοιξέ το και πάτα το καμπανάκι.',
     unsupported: 'Αυτός ο browser δεν δείχνει ειδοποιήσεις.',
   },
-  install: 'Κατέβασέ το τώρα',
+  install: 'Κατέβασέ το',
+  landing: {
+    title: 'Όλα όσα έχεις να κάνεις, με τη σειρά τους.',
+    what: 'Εργασίες της σχολής, events στην Αθήνα και hackathons, σε μία σελίδα.',
+    download: 'Κατέβασε την εφαρμογή',
+    browser: 'Συνέχισε στον browser',
+  },
   installBy: {
     iphone: 'Πάτα Κοινή χρήση και μετά «Προσθήκη στην οθόνη Αφετηρίας».',
     mac: 'Στη γραμμή μενού, πάτα Αρχείο και μετά «Προσθήκη στο Dock».',

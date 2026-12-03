@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 
 const signedIn = {
   cookies: [],
-  origins: [{ origin: 'http://localhost:4179', localStorage: [{ name: 'cue.email', value: '"p3000000@aueb.gr"' }] }],
+  origins: [{ origin: 'http://localhost:4179', localStorage: [{ name: 'cue.email', value: '"p3000000@aueb.gr"' }, { name: 'cue.entered', value: 'true' }] }],
 }
 
 export default defineConfig({

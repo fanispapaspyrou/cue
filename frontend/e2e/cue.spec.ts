@@ -116,8 +116,8 @@ test('a failed load says so and can be retried; a failed refresh keeps what was 
 
 test('fits narrow screens in Greek, the longer language', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('cue.lang', '"el"'))
-  // 640 and 768 are where the top bar gains the dark mode button and the account link.
-  for (const width of [320, 640, 768]) {
+  // 640, 768 and 1024 are where the top bar gains the icons, the account link and the download button.
+  for (const width of [320, 640, 768, 1024]) {
     await page.setViewportSize({ width, height: 640 })
     for (const path of ['/', '/projects', '/events', '/hackathons/city-hack', '/calendar', '/login', '/account']) {
       await page.goto(path)

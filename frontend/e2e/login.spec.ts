@@ -28,6 +28,7 @@ test('deleting your account asks first, then leaves nothing of yours behind', as
       localStorage.setItem(`cue.groups ${who}`, '{"city-hack":{"note":"hi"}}')
     }
     localStorage.setItem('cue.email', '"me@aueb.gr"')
+    localStorage.setItem('cue.entered', 'true')
   })
   await page.reload()
   await page.getByRole('link', { name: 'Account' }).click()

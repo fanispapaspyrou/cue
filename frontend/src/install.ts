@@ -5,11 +5,33 @@ interface InstallOffer extends Event {
   prompt: () => Promise<unknown>
 }
 
-const isInstalled = () =>
+/** Remembered, because in a normal tab the browser does not say that cue is already on this device. */
+const KEY = 'cue.installed'
+function remember(yes: boolean) {
+  installed = yes
+  // Browsers without this event never tell us that cue was removed, so do not remember it there.
+  if (!('onbeforeinstallprompt' in window)) return
+  try {
+    if (yes) localStorage.setItem(KEY, '1')
+    else localStorage.removeItem(KEY)
+  } catch {
+    // Storage is blocked: known for this visit only.
+  }
+}
+function remembered() {
+  try {
+    return localStorage.getItem(KEY) !== null
+  } catch {
+    return false
+  }
+}
+
+const inApp = () =>
   matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone === true)
 
 let offer: InstallOffer | null = null
-let installed = isInstalled()
+let installed = remembered()
+if (inApp()) remember(true)
 const listeners = new Set<() => void>()
 const tell = () => listeners.forEach((l) => l())
 
@@ -17,10 +39,11 @@ const tell = () => listeners.forEach((l) => l())
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault() // cue's own button asks, not a banner
   offer = e as InstallOffer
+  if (!inApp()) remember(false) // It is only offered when cue is not there, so it was removed.
   tell()
 })
 window.addEventListener('appinstalled', () => {
-  installed = true
+  remember(true)
   offer = null
   tell()
 })

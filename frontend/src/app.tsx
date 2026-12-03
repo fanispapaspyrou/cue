@@ -9,6 +9,8 @@ import { ItemPage } from './item'
 import { loadData } from './load'
 import { Login } from './login'
 import { SectionPage } from './section'
+import { Start } from './start'
+import { Note } from './note'
 import { notify, useNotify } from './notify'
 import { readSaved, save } from './saved'
 import { AppContext, type AppState } from './state'
@@ -148,6 +150,7 @@ function Root() {
   return (
     <>
       <Outlet />
+      <Note />
       <ScrollRestoration />
     </>
   )
@@ -166,6 +169,7 @@ const router = createBrowserRouter([
       { path: '/calendar', element: <CalendarPage /> },
       { path: '/account', element: <AccountPage /> },
       { path: '/login', element: <Login /> },
+      { path: '/', element: <Start /> },
       { path: '*', element: <Home /> },
     ],
   },
