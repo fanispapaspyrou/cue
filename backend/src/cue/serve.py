@@ -23,7 +23,7 @@ from cue.changes import load_changes, parse_since
 from cue.check import pending_extractions
 from cue.config import load_supabase_config
 from cue.extract import assign_project_ids, course_dirs, normalise, previous_extraction
-from cue.fetch import clean_text, read_json
+from cue.fetch import clean_text, hidden_projects, read_json
 from cue.supabase import SupabaseAuthError, SupabaseClient, SupabaseError
 
 JSONDict = dict[str, Any]
@@ -134,12 +134,20 @@ def _project_of(event: JSONDict, projects: list[JSONDict]) -> str | None:
 # ---------- shared builders used by both `cue serve` and `cue publish` ----------
 
 
+def _visible(course: JSONDict, hidden: set[str]) -> JSONDict:
+    if not hidden:
+        return course
+    projects = [p for p in course.get("projects") or [] if str(p.get("id")) not in hidden]
+    return {**course, "projects": projects}
+
+
 def build_courses(data_dir: Path) -> list[JSONDict] | None:
     """Return every active course for the UI, or None when no course has been extracted yet."""
     dirs = course_dirs(data_dir)
     if not any((d / "extraction.json").is_file() for d in dirs):
         return None
-    return [_safe_read(d) for d in dirs]
+    hidden = hidden_projects(data_dir)
+    return [_visible(_safe_read(d), hidden) for d in dirs]
 
 
 def build_changes(
@@ -150,6 +158,7 @@ def build_changes(
 ) -> list[JSONDict]:
     """Return change log events across active courses, newest first, with course and project_id."""
     out: list[JSONDict] = []
+    hidden = hidden_projects(data_dir)
     for cdir in course_dirs(data_dir, tuple(course_ids)):
         meta = _course_meta(cdir)
         projects = list(_safe_read(cdir).get("projects") or [])
@@ -159,6 +168,9 @@ def build_changes(
                 pid = _project_of(ev, projects)
                 if pid:
                     item["project_id"] = pid
+            pid = item.get("project_id")
+            if pid and str(pid) in hidden:
+                continue
             out.append(item)
     out.sort(key=lambda e: str(e.get("detected") or ""), reverse=True)
     return out

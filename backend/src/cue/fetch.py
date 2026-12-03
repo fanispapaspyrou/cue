@@ -187,6 +187,26 @@ def skipped_courses(data_dir: Path) -> set[int]:
     return {int(x) for x in data if isinstance(x, int)} if isinstance(data, list) else set()
 
 
+HIDDEN_FILE = "hidden_projects.json"
+
+
+def hidden_projects(data_dir: Path) -> set[str]:
+    """Project ids the user dropped with `cue hide` (a past or wrong item the model keeps
+    listing): never shown, published or notified, whatever later extractions say."""
+    data: Any = read_json(data_dir / HIDDEN_FILE, [])
+    if not isinstance(data, list):
+        return set()
+    return {x.strip() for x in data if isinstance(x, str) and x.strip()}
+
+
+def set_hidden(data_dir: Path, project_ids: Iterable[str], *, hide: bool) -> set[str]:
+    wanted = {p.strip() for p in project_ids if p.strip()}
+    ids = hidden_projects(data_dir)
+    ids = ids | wanted if hide else ids - wanted
+    write_json(data_dir / HIDDEN_FILE, sorted(ids), "")
+    return ids
+
+
 def set_skipped(data_dir: Path, course_ids: Iterable[int], *, skip: bool) -> set[int]:
     ids = skipped_courses(data_dir)
     ids = ids | set(course_ids) if skip else ids - set(course_ids)

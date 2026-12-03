@@ -492,3 +492,28 @@ def test_course_over_budget_on_its_own_is_reported(tmp_path: Path) -> None:
     report = _run_check(moodle, tmp_path, FakeLLM(), max_cost=0.01)
     assert report.pending_extract == [2]
     assert any("alone needs" in w and "--course 2" in w for w in report.warnings)
+
+
+def test_hidden_projects_never_notify() -> None:
+    from cue.changes import ChangeEvent
+    from cue.check import notifiable
+
+    def ev(eid: str, pid: str | None) -> ChangeEvent:
+        return ChangeEvent(
+            eid,
+            "2026-12-04T00:00:00+00:00",
+            "project",
+            "deadline_moved",
+            "t",
+            "s",
+            {},
+            project_id=pid,
+        )
+
+    events = [
+        ("InfIntro", ev("a", "fa557b97d005")),
+        ("InfIntro", ev("b", "61f0e06e31d8")),
+        ("Acc", ev("c", None)),
+    ]
+    kept = notifiable(events, {"fa557b97d005"})
+    assert [e.id for _, e in kept] == ["b", "c"]
