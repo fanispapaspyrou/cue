@@ -10,8 +10,6 @@ from helpers import ATHENS, MOODLE, build_course
 
 from cue.cli import main, print_extraction
 from cue.extract import (
-    ASSEMBLE_MODEL,
-    SCREEN_MODEL,
     CourseProjects,
     Effort,
     ExtractError,
@@ -136,7 +134,8 @@ class FakeLLM:
     def parse(
         self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
     ) -> tuple[T, Usage]:
-        self.calls.append((model, user))
+        # Both stages run on Haiku: record the stage (by answer type), not the model name.
+        self.calls.append(("assemble" if schema is CourseProjects else "screen", user))
         if schema is SourceNotes:
             title = user.split("Source: ", 1)[1].split("\n", 1)[0]
             if title in self.fail_titles:
@@ -158,7 +157,7 @@ class FakeLLM:
 
 def screened_titles(llm: FakeLLM) -> list[str]:
     return sorted(
-        u.split("Source: ", 1)[1].split("\n", 1)[0] for m, u in llm.calls if m == SCREEN_MODEL
+        u.split("Source: ", 1)[1].split("\n", 1)[0] for m, u in llm.calls if m == "screen"
     )
 
 
@@ -177,8 +176,8 @@ def test_extract_course_end_to_end(tmp_path: Path) -> None:
             "sheet.docx",
         ]
     )
-    assert [m for m, _ in llm.calls].count(ASSEMBLE_MODEL) == 1
-    assemble_input = next(u for m, u in llm.calls if m == ASSEMBLE_MODEL)
+    assert [m for m, _ in llm.calls].count("assemble") == 1
+    assemble_input = next(u for m, u in llm.calls if m == "assemble")
     assert 'source id="file:Projects/brief.pdf"' in assemble_input
     assert "lecture1.pptx" not in assemble_input  # not relevant
     assert "Old exam" not in assemble_input  # past year
@@ -232,7 +231,7 @@ def test_stage1_failure_skips_stage2_and_is_retried(tmp_path: Path) -> None:
     llm = FakeLLM(fail_titles=("sheet.docx",))
     ext = extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
     assert any("sheet.docx" in e and "boom" in e for e in ext.errors)
-    assert ASSEMBLE_MODEL not in [m for m, _ in llm.calls]
+    assert "assemble" not in [m for m, _ in llm.calls]
     retry = FakeLLM()
     ext = extract_course(cdir, retry, moodle_url=MOODLE, now=NOW)
     assert screened_titles(retry) == ["sheet.docx"] and ext.errors == []
@@ -310,7 +309,7 @@ def test_brief_with_loose_year_label_still_reaches_stage2(tmp_path: Path) -> Non
     llm = FakeLLM()
     llm.notes["brief.pdf"] = {**BRIEF_NOTES, "academic_year": "2026-27"}
     extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
-    assemble_input = next(u for m, u in llm.calls if m == ASSEMBLE_MODEL)
+    assemble_input = next(u for m, u in llm.calls if m == "assemble")
     assert 'source id="file:Projects/brief.pdf"' in assemble_input
 
 
@@ -377,7 +376,8 @@ class FatalLLM(FakeLLM):
     def parse(
         self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
     ) -> tuple[T, Usage]:
-        self.calls.append((model, user))
+        # Both stages run on Haiku: record the stage (by answer type), not the model name.
+        self.calls.append(("assemble" if schema is CourseProjects else "screen", user))
         raise FatalExtractError("Invalid Anthropic API key")
 
 
@@ -394,7 +394,7 @@ class CutOffLLM(FakeLLM):
         self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
     ) -> tuple[T, Usage]:
         if "Source: sheet.docx" in user:
-            self.calls.append((model, user))
+            self.calls.append(("assemble" if schema is CourseProjects else "screen", user))
             raise ExtractError("Claude's answer was cut off", Usage(1, 2000, 32000, 0.02))
         return super().parse(model=model, system=system, user=user, schema=schema, effort=effort)
 

@@ -20,7 +20,7 @@ from cue.changes import (
     record_raw_changes,
 )
 from cue.cli import main
-from cue.extract import ASSEMBLE_MODEL, extract_course
+from cue.extract import extract_course
 
 NOW = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
 DETECTED = NOW.isoformat(timespec="seconds")
@@ -605,7 +605,7 @@ def test_extraction_keeps_history_and_passes_previous_titles(tmp_path: Path) -> 
     )
     llm2 = FakeLLM()
     extract_course(cdir, llm2, moodle_url=MOODLE, now=t2)
-    assemble_calls = [u for m, u in llm2.calls if m == ASSEMBLE_MODEL]
+    assemble_calls = [u for m, u in llm2.calls if m == "assemble"]
     assert len(assemble_calls) == 1
     assert "Semester project" in assemble_calls[0]
     assert "Previous project titles" in assemble_calls[0]

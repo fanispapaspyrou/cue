@@ -134,11 +134,20 @@ def _project_of(event: JSONDict, projects: list[JSONDict]) -> str | None:
 # ---------- shared builders used by both `cue serve` and `cue publish` ----------
 
 
-def _visible(course: JSONDict, hidden: set[str]) -> JSONDict:
-    if not hidden:
-        return course
-    projects = [p for p in course.get("projects") or [] if str(p.get("id")) not in hidden]
-    return {**course, "projects": projects}
+def _for_ui(course: JSONDict, hidden: set[str]) -> JSONDict:
+    """Drop hidden projects, and turn possible hand-ins (see extract.missed_handins) into open
+    questions: the student checks the source; it is never shown as a project."""
+    out = {k: v for k, v in course.items() if k != "possible_handins"}
+    out["projects"] = [p for p in course.get("projects") or [] if str(p.get("id")) not in hidden]
+    questions = list(course.get("open_questions") or [])
+    for ph in course.get("possible_handins") or []:
+        if not isinstance(ph, dict) or str(ph.get("id")) in hidden:
+            continue
+        title = next((str(s.get("title") or "") for s in ph.get("sources") or []), "")
+        where = f" (πηγή: {title})" if title else ""
+        questions.append(f"Μήπως παραδίδεται και αυτό; {ph.get('text', '')}{where}")
+    out["open_questions"] = questions
+    return out
 
 
 def build_courses(data_dir: Path) -> list[JSONDict] | None:
@@ -147,7 +156,7 @@ def build_courses(data_dir: Path) -> list[JSONDict] | None:
     if not any((d / "extraction.json").is_file() for d in dirs):
         return None
     hidden = hidden_projects(data_dir)
-    return [_visible(_safe_read(d), hidden) for d in dirs]
+    return [_for_ui(_safe_read(d), hidden) for d in dirs]
 
 
 def build_changes(
