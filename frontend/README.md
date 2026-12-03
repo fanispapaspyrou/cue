@@ -36,13 +36,24 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 - **Every fact opens** to the professor's exact words and a link to Moodle. Unverified quotes are
   flagged on the line itself, and an unsure date is flagged wherever it appears. Course files are never hosted here.
 - **"New"** shows for a week after something comes out, until opened.
-- **Motion only explains.** The logo draws itself once per visit, then it, the open tab's line and the
+- **The top right is for you**: notifications (the bell, filled when on), dark mode, and your account. On
+  phones these are on home only. Deleting your account takes a second press, and focus lands on Cancel.
+- **Old data says so.** Without a connection cue shows the copy from last time, with its date at the top.
+- **Motion only explains. The logo draws itself once per visit, then it, the open tab's line and the
   title you tapped travel between pages. Months come from the side you head to, quotes unfold, and dark
   mode spreads from its button. Everything takes under half a second except the logo's first drawing, and
   all of it is off when the device asks for less motion. No scroll effects, no entrances, no loops. See
   "Motion" in `src/styles.css`.
 - Greek or English from the browser, every string in `src/text.ts`. The font is Commissioner, which
   is drawn for Greek as well as Latin.
+
+## The installed app (PWA)
+
+- `public/manifest.webmanifest` and `public/icons/` make it installable. "Download now" on home opens the
+  browser's install window, or says how to do it by hand in Safari and Firefox (`src/install.ts`). It is gone once installed.
+- `src/sw.js` keeps the app's own files. The build adds the file list and a version (`vite.config.ts`). It
+  never touches `/api`: the app keeps its last good data itself (`src/saved.ts`), so it knows when it is old.
+- It only runs in a build: try it with `npm run build && npm run preview`. Anywhere but localhost, it needs https.
 
 ## What is real and what is not yet
 
@@ -52,7 +63,8 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 | Events, hackathons | Empty, unless you write the two files above | A source, then two endpoints |
 | Find a team, find people | Shows groups from `GET /api/groups` (none yet). Yours stays in this browser (`src/groups.ts`); the UI says so | Accounts and a shared store |
 | Login | Only needed to join or start a team. Takes an aueb.gr email and remembers it in this browser (`src/session.ts`). **It protects nothing**: the address is not checked, and the page says so | A server that emails a sign-in link, and checks the session on every API call |
-| Announcements | "New" marks, and desktop notifications while cue is open. Every 5 minutes it re-reads the backend's files, not Moodle: nothing new appears until `cue fetch` and `cue extract` run again | Scheduled runs, and web push for phones and for when cue is closed |
+| Delete account | Deletes your email, name, contact and teams from this browser, the only place they are (`src/session.ts`) | `DELETE /api/me`, called first, once the server has accounts |
+| Announcements | "New" marks, and notifications while cue is open. Every 5 minutes it re-reads the backend's files, not Moodle: nothing new appears until `cue fetch` and `cue extract` run again | Scheduled runs, and web push for when cue is closed |
 | Change log | Not built | Phase 3 `changes.json` |
 
 ## Proposed API (to agree)
@@ -63,6 +75,7 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
   Times are Athens time without an offset, like `due`. `announced` is unix seconds.
 - `GET /api/groups`, `POST /api/groups`, `POST` and `DELETE /api/groups/ID/me`: `Group` in
   `src/types.ts`. Only send `contact` to people who are in the group.
+- `DELETE /api/me`: deletes the account, its groups and its place in other people's groups.
 - Projects have no id, so the UI derives one from the course id and the title. If a re-run rewords a
   title, the project looks new and loses its team. A stable id from the backend would fix that.
 

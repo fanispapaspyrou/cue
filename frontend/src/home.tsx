@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { useApp } from './state'
 import { type Section, sections } from './feed'
-import { Account, Context, Incomplete, Logo, NewMark, Nothing, NotReady, Row, ThemeButton, Title, When } from './parts'
+import { Account, BellButton, Context, Incomplete, Logo, NewMark, Nothing, NotReady, Row, Stale, ThemeButton, Title, When } from './parts'
+import { askToInstall, installWay, useInstalled } from './install'
 import { useText } from './text'
-import { canNotify } from './notify'
 import { exact, formatWall } from './time'
 
 /** Three parts, and the next thing in each. Nothing else to look at. */
@@ -26,10 +26,12 @@ export function Home() {
           <Link to="/calendar" viewTransition className="link font-semibold">
             {t.calendar}
           </Link>
+          <BellButton />
           <ThemeButton />
           <Account />
         </div>
       </header>
+      <Stale className="px-(--gutter) pt-4" />
       {feed ? (
         sections.map((s) => <Band key={s} section={s} />)
       ) : (
@@ -85,23 +87,32 @@ function Band({ section }: { section: Section }) {
 
 function Footer() {
   const t = useText()
-  const { feed, failed, toggleLang } = useApp()
-  const [permission, setPermission] = useState(() => (canNotify() ? Notification.permission : 'denied'))
+  const { feed, toggleLang } = useApp()
   return (
     <footer
-      className="flex flex-wrap gap-x-8 gap-y-2 px-(--gutter) pb-5 text-[0.9375rem] text-soft"
+      className="flex flex-wrap items-center gap-x-8 gap-y-3 px-(--gutter) pb-5 text-[0.9375rem] text-soft"
     >
-      {permission === 'default' && (
-        <button type="button" className="link" onClick={() => void Notification.requestPermission().then(setPermission)}>
-          {t.notify}
-        </button>
-      )}
-      {permission === 'granted' && <p>{t.notifyOn}</p>}
+      <Download />
       {feed?.readAt && <p>{t.readAt(exact({ ms: feed.readAt, hasTime: true }, t.locale))}</p>}
-      {feed && failed && <p role="status">{t.stale}</p>}
       <button type="button" className="link sm:ml-auto" onClick={toggleLang}>
         {t.otherLanguage}
       </button>
     </footer>
+  )
+}
+
+/** Installs cue, or says how where the browser will not let a page do it. Gone once installed. */
+function Download() {
+  const t = useText()
+  const installed = useInstalled()
+  const [byHand, setByHand] = useState(false)
+  if (installed) return null
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <button type="button" className="button" onClick={() => setByHand(!askToInstall())}>
+        {t.install}
+      </button>
+      <p role="status">{byHand && <span className="appear block text-ink">{t.installBy[installWay()]}</span>}</p>
+    </div>
   )
 }

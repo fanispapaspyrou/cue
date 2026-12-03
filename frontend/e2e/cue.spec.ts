@@ -60,12 +60,12 @@ test('real data: sources, unverified quotes, incomplete courses and the .md file
   expect(readFileSync(await file.path(), 'utf8')).toContain('> exact words')
 })
 
-test('a project that comes out while cue is open sends one notification', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'Android needs a service worker for notifications')
+test('a project that comes out while cue is open sends one notification, unless the bell is off', async ({ page }) => {
   await page.addInitScript(() => {
     const sent: string[] = []
     class FakeNotification {
-      static permission = 'granted'
+      static permission = 'default'
+      static requestPermission = () => Promise.resolve((FakeNotification.permission = 'granted'))
       constructor(title: string, options: NotificationOptions) {
         sent.push(`${title} | ${options.body}`)
       }
@@ -77,6 +77,9 @@ test('a project that comes out while cue is open sends one notification', async 
   await page.goto('/')
   await expect(page.getByRole('link', { name: 'First' })).toBeVisible()
   expect(await sent()).toEqual([])
+  const bell = page.getByRole('button', { name: 'Notifications' })
+  await bell.click()
+  await expect(bell).toHaveAttribute('aria-pressed', 'true')
   await serve(page, [course([project('First', 4), project('Second', 2)])])
   await comeBack(page)
   await expect(page.getByRole('link', { name: 'Second' })).toBeVisible()
@@ -89,6 +92,12 @@ test('a project that comes out while cue is open sends one notification', async 
   await expect(page.getByRole('link', { name: 'Second' })).toBeVisible()
   await expect.poll(sent).toHaveLength(1)
   expect((await sent())[0]).toMatch(/^Second \| Report: /)
+  await bell.click()
+  await expect(page.getByText('Notifications are off.')).toBeVisible()
+  await serve(page, [course([project('Third', 1)])])
+  await comeBack(page)
+  await expect(page.getByRole('link', { name: 'Third' })).toBeVisible()
+  expect(await sent()).toHaveLength(1)
 })
 
 test('a failed load says so and can be retried; a failed refresh keeps what was there', async ({ page }) => {
@@ -110,7 +119,7 @@ test('fits narrow screens in Greek, the longer language', async ({ page }) => {
   // 640 and 768 are where the top bar gains the dark mode button and the account link.
   for (const width of [320, 640, 768]) {
     await page.setViewportSize({ width, height: 640 })
-    for (const path of ['/', '/projects', '/events', '/hackathons/city-hack', '/calendar', '/login']) {
+    for (const path of ['/', '/projects', '/events', '/hackathons/city-hack', '/calendar', '/login', '/account']) {
       await page.goto(path)
       await expect(page.locator('h1')).toBeAttached()
       await page.evaluate(() => document.fonts.ready)

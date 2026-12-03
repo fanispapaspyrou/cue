@@ -31,6 +31,19 @@ function subscribe(listener: () => void) {
   }
 }
 
+/** Removes these keys for good, from memory and from this browser. */
+export function forget(...keys: string[]) {
+  for (const key of keys) {
+    cache.delete(key)
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // blocked: it was only ever in memory
+    }
+  }
+  for (const l of listeners) l()
+}
+
 /** `initial` must be a constant, so every render sees the same reference. */
 export function useStored<T>(key: string, initial: T): [T, (update: (old: T) => T) => void] {
   const value = useSyncExternalStore(subscribe, () => read(key, initial))

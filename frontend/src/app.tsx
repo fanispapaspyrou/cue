@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createBrowserRouter, Outlet, ScrollRestoration, useLocation } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { announcement, buildFeed, type Data, type Feed, isNew } from './feed'
+import { AccountPage } from './account'
 import { CalendarPage } from './calendar-page'
 import { Home } from './home'
 import { ItemPage } from './item'
 import { loadData } from './load'
 import { Login } from './login'
 import { SectionPage } from './section'
-import { canNotify } from './notify'
+import { notify, useNotify } from './notify'
+import { readSaved, save } from './saved'
 import { AppContext, type AppState } from './state'
 import { useStored } from './stored'
 import { useDark } from './theme'
@@ -20,19 +22,19 @@ const NONE: string[] = []
 const browserLang: Lang = navigator.language.startsWith('el') ? 'el' : 'en'
 
 /** Tells the student about things that were not there at the last refresh. */
-function useAnnouncements(feed: Feed | null, now: number, t: Text) {
+function useAnnouncements(feed: Feed | null, now: number, t: Text, on: boolean) {
   const known = useRef<Set<string> | null>(null)
   useEffect(() => {
     if (!feed) return
     const before = known.current
     // Everything ever seen, so a project that drops out for one bad run is not news when it returns.
     known.current = new Set([...(before ?? []), ...feed.items.map((i) => i.id)])
-    if (!before || !canNotify() || Notification.permission !== 'granted') return
+    if (!before || !on) return
     for (const item of feed.items) {
       if (before.has(item.id) || item.over) continue
-      void new Notification(item.title, { body: announcement(item, now, t), tag: item.id })
+      void notify(item.title, announcement(item, now, t), `/${item.section}/${item.id}`)
     }
-  }, [feed, now, t])
+  }, [feed, now, t, on])
 }
 
 export function App() {
@@ -40,17 +42,36 @@ export function App() {
   const [opened, setOpened] = useStored('cue.opened', NONE)
   const [data, setData] = useState<Data | null>(null)
   const [failed, setFailed] = useState(false)
+  const [savedAt, setSavedAt] = useState<number | null>(null)
   const [date, setDate] = useState(() => new Date())
   const [dark] = useDark()
   const t = texts[lang]
 
   const last = useRef<Data | null>(null)
+  // Loads can overlap, for example when a laptop wakes up. An older one never undoes a newer one.
+  const started = useRef(0)
+  const applied = useRef(0)
   const load = useCallback(async () => {
+    const run = ++started.current
     try {
-      last.current = await loadData(last.current)
-      setData(last.current)
+      // The saved copy fills in for a list that fails, so one bad answer never empties it.
+      const fresh = await loadData(last.current ?? (await readSaved())?.data ?? null)
+      if (run < applied.current) return
+      applied.current = run
+      last.current = fresh
+      setData(fresh)
       setFailed(false)
+      setSavedAt(null)
+      void save(fresh)
     } catch {
+      // Nothing on screen yet: show the copy from last time, and say so.
+      const saved = last.current ? null : await readSaved()
+      if (run < applied.current) return
+      if (saved && !last.current) {
+        last.current = saved.data
+        setData(saved.data)
+        setSavedAt(saved.at)
+      }
       setFailed(true)
     }
     setDate(new Date())
@@ -65,10 +86,12 @@ export function App() {
       if (document.visibilityState === 'visible') void load()
     }
     document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', onVisible)
     return () => {
       clearInterval(refresh)
       clearInterval(tick)
       document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', onVisible)
     }
   }, [load])
 
@@ -78,11 +101,12 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#17181c' : '#ffffff')
   }, [dark])
 
   const feed = useMemo(() => data && buildFeed(data, date), [data, date])
   const now = athensWall(date)
-  useAnnouncements(feed, now, t)
+  useAnnouncements(feed, now, t, useNotify().on)
 
   const markOpened = useCallback(
     (id: string) => setOpened((ids) => (ids.includes(id) ? ids : [...ids, id])),
@@ -93,13 +117,14 @@ export function App() {
     () => ({
       feed,
       failed,
+      savedAt,
       retry: () => void load(),
       now,
       isNew: (item) => isNew(item, opened, date),
       markOpened,
       toggleLang: () => setLang((l) => (l === 'el' ? 'en' : 'el')),
     }),
-    [feed, failed, load, now, opened, date, markOpened, setLang],
+    [feed, failed, savedAt, load, now, opened, date, markOpened, setLang],
   )
 
   return (
@@ -139,6 +164,7 @@ const router = createBrowserRouter([
       { path: '/hackathons', element: <SectionPage section="hackathons" /> },
       { path: '/hackathons/:id', element: <ItemPage section="hackathons" /> },
       { path: '/calendar', element: <CalendarPage /> },
+      { path: '/account', element: <AccountPage /> },
       { path: '/login', element: <Login /> },
       { path: '*', element: <Home /> },
     ],

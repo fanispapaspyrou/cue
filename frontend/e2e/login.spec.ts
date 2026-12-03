@@ -18,3 +18,27 @@ test('joining a team asks for an AUEB email, then carries on', async ({ page }) 
   await page.getByRole('button', { name: /^Join/ }).click()
   await expect(page.getByLabel('Your name')).toBeVisible()
 })
+
+test('deleting your account asks first, then leaves nothing of yours behind', async ({ page }) => {
+  await page.goto('/')
+  // Someone else on this computer keeps their things.
+  await page.evaluate(() => {
+    for (const who of ['me@aueb.gr', 'other@aueb.gr']) {
+      localStorage.setItem(`cue.me ${who}`, '{"name":"N","contact":"C"}')
+      localStorage.setItem(`cue.groups ${who}`, '{"city-hack":{"note":"hi"}}')
+    }
+    localStorage.setItem('cue.email', '"me@aueb.gr"')
+  })
+  await page.reload()
+  await page.getByRole('link', { name: 'Account' }).click()
+  await page.getByRole('button', { name: 'Delete account' }).click()
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Delete account' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Delete for good' }).click()
+  await expect(page).toHaveURL('/')
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible()
+  const left = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('@') || k === 'cue.email').sort())
+  expect(left).toEqual(['cue.groups other@aueb.gr', 'cue.me other@aueb.gr'])
+})

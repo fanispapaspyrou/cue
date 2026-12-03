@@ -1,10 +1,13 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Link, NavLink, useLocation, useViewTransitionState } from 'react-router'
 import { useApp } from './state'
 import { type Item, nextLabel, type Section, sections, warning, whenExact, whenWords } from './feed'
+import { installWay } from './install'
+import { useNotify } from './notify'
 import { useEmail } from './session'
 import { useDark } from './theme'
 import { useText } from './text'
+import { athensWall, exact } from './time'
 
 /** The C is drawn in the text colour, so it shows on both backgrounds. */
 export function Logo({ className }: { className: string }) {
@@ -46,15 +49,58 @@ export function ThemeButton({ className = '' }: { className?: string }) {
   )
 }
 
-/** Sign in, or out. Signing in comes back to the page you were on. */
+/** Filled when on. A press says once, in words, what it did. */
+export function BellButton({ className = '' }: { className?: string }) {
+  const t = useText()
+  const { on, toggle } = useNotify()
+  const [note, setNote] = useState('')
+  useEffect(() => {
+    if (!note) return
+    const hide = setTimeout(() => setNote(''), 6000)
+    return () => clearTimeout(hide)
+  }, [note])
+
+  const press = async () => {
+    const result = await toggle()
+    if (result === 'unsupported') setNote(installWay() === 'iphone' ? t.bell.iphone : t.bell.unsupported)
+    else setNote(result === 'unanswered' ? '' : t.bell[result])
+  }
+  return (
+    <>
+      <button type="button" aria-label={t.notify} aria-pressed={on} title={t.notify} onClick={() => void press()} className={className}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15Z" fill={on ? 'var(--accent)' : 'none'} />
+          <path d="M10 21h4" />
+        </svg>
+      </button>
+      <p role="status" className="fixed top-14 right-(--gutter) z-30 max-w-72 text-[0.9375rem]">
+        {note && <span className="appear block rounded-lg border border-line bg-raised px-4 py-3">{note}</span>}
+      </p>
+    </>
+  )
+}
+
+/** Shown while what is on screen may be old. */
+export function Stale({ className }: { className: string }) {
+  const t = useText()
+  const { feed, failed, savedAt } = useApp()
+  if (!feed || !failed) return null
+  return (
+    <p role="status" className={`font-semibold ${className}`}>
+      {savedAt ? t.saved(exact({ ms: athensWall(new Date(savedAt)), hasTime: true }, t.locale)) : t.stale}
+    </p>
+  )
+}
+
+/** Sign in, or your account. Signing in comes back to the page you were on. */
 export function Account({ className = '' }: { className?: string }) {
   const t = useText()
   const { pathname } = useLocation()
-  const [email, setEmail] = useEmail()
+  const [email] = useEmail()
   return email ? (
-    <button type="button" className={`link ${className}`} onClick={() => setEmail(() => '')}>
-      {t.signOut}
-    </button>
+    <Link to="/account" viewTransition className={`link ${className}`}>
+      {t.account}
+    </Link>
   ) : (
     <Link to="/login" viewTransition state={{ from: pathname }} className={`link ${className}`}>
       {t.signIn}
@@ -65,7 +111,6 @@ export function Account({ className = '' }: { className?: string }) {
 /** Every inner page: the logo goes home, the tabs go everywhere else. */
 export function Page({ title, children }: { title: string; children: ReactNode }) {
   const t = useText()
-  const { feed, failed } = useApp()
   return (
     <div className="flex min-h-dvh flex-col">
       <title>{`${title} | cue`}</title>
@@ -94,15 +139,12 @@ export function Page({ title, children }: { title: string; children: ReactNode }
           )}
         </NavLink>
         {/* Narrow screens have no room for these here. They are on home. */}
-        <ThemeButton className="ml-auto max-sm:hidden" />
+        <BellButton className="ml-auto max-sm:hidden" />
+        <ThemeButton className="max-sm:hidden" />
         <Account className="self-center max-md:hidden" />
       </nav>
       <main tabIndex={-1} className="flex-1 overflow-x-clip px-(--gutter) pt-10 pb-20 outline-none sm:pt-16">
-        {feed && failed && (
-          <p role="status" className="mb-6 font-semibold">
-            {t.stale}
-          </p>
-        )}
+        <Stale className="mb-6" />
         {children}
       </main>
     </div>

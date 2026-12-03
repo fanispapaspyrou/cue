@@ -5,6 +5,8 @@ export interface AppState {
   /** null while loading. */
   feed: Feed | null
   failed: boolean
+  /** Set when there was no connection and this is the copy from last time: when it was loaded. */
+  savedAt: number | null
   retry: () => void
   /** Now, on the Athens clock (see time.ts). */
   now: number

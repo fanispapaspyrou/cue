@@ -8,7 +8,8 @@ const signedIn = {
 export default defineConfig({
   testDir: 'e2e',
   forbidOnly: !!process.env.CI,
-  use: { baseURL: 'http://localhost:4179', locale: 'en-GB', timezoneId: 'America/New_York', storageState: signedIn },
+  // The service worker is off except in pwa.spec.ts, so no test depends on files kept by another.
+  use: { serviceWorkers: 'block', baseURL: 'http://localhost:4179', locale: 'en-GB', timezoneId: 'America/New_York', storageState: signedIn },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
     { name: 'phone', use: { ...devices['Pixel 7'] } },

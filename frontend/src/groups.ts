@@ -1,4 +1,4 @@
-import { useEmail } from './session'
+import { personalKeys, useEmail } from './session'
 import { useApp } from './state'
 import { useStored } from './stored'
 import type { Person } from './types'
@@ -16,8 +16,9 @@ export function useGroups(itemId: string) {
   // Kept per address, so people sharing a computer do not mix up their teams. Not a lock: the address
   // is not checked yet (session.ts).
   const [email] = useEmail()
-  const [me, setMe] = useStored(`cue.me ${email}`, NOBODY)
-  const [mine, setMine] = useStored(`cue.groups ${email}`, NONE)
+  const keys = personalKeys(email)
+  const [me, setMe] = useStored(keys.me, NOBODY)
+  const [mine, setMine] = useStored(keys.groups, NONE)
 
   const groups = feed?.groups.filter((g) => g.item_id === itemId) ?? []
   const choice = mine[itemId]

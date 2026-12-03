@@ -27,11 +27,12 @@ export function Login() {
   return (
     <main tabIndex={-1} className="flex min-h-dvh flex-col items-center px-(--gutter) pt-4 pb-10 outline-none">
       <title>cue</title>
-      {/* "default" is the first page of the visit: there is nothing of cue's to go back to. */}
+      {/* "default" is the first page of the visit, and /account sends you here at once: there may be
+          nothing of cue's to go back to. */}
       <button
         type="button"
         className="link self-start py-2"
-        onClick={() => void (key === 'default' ? navigate('/', { replace: true, viewTransition: true }) : navigate(-1))}
+        onClick={() => void (key === 'default' || state?.from === '/account' ? navigate('/', { replace: true, viewTransition: true }) : navigate(-1))}
       >
         {t.goBack}
       </button>

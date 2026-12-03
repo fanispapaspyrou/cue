@@ -6,6 +6,7 @@
   --color-ink: var(--ink);
   --color-soft: var(--soft);
   --color-line: var(--line);
+  --color-raised: var(--raised);
   --color-accent: var(--accent);
 }
 
