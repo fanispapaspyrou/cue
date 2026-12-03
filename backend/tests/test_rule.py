@@ -239,3 +239,16 @@ def test_rule_change_is_not_reported_as_course_changes() -> None:
     prev = {"prompt_version": 1, "errors": [], "projects": [_project("Exam")], "course": {"id": 2}}
     curr = {"prompt_version": 2, "errors": [], "projects": [], "course": {"id": 2}}
     assert diff_extractions(prev, curr) == []
+
+
+def test_long_source_keeps_hand_in_pages_before_other_fact_pages() -> None:
+    from cue.extract import EXCERPT_PAGES, FULL_TEXT_LIMIT, _excerpt
+
+    filler = "x" * (FULL_TEXT_LIMIT // 10)
+    pages = [Page(n, f"slide {n} {filler}") for n in range(1, 81)]
+    src = Source(id="file:slides.pdf", kind="file", title="slides.pdf", pages=pages)
+    facts = set(range(1, 11))  # more fact pages than fit
+    text = _excerpt(src, facts | {60}, [60])
+    assert "[page 60]" in text
+    assert text.count("[page ") == EXCERPT_PAGES
+    assert text.index("[page 1]") < text.index("[page 60]")  # still in page order

@@ -234,6 +234,7 @@ def sync_links(
     refs: list[LinkRef],
     run_ts: str,
     log: Any = print,
+    token: str = "",
 ) -> LinkStats:
     """Download new or changed linked pages into links/, tracked in links.json by URL."""
     stats = LinkStats()
@@ -264,6 +265,8 @@ def sync_links(
         if status != 200:
             if entry and (status >= 500 or status in (408, 429)):  # temporary: keep last copy
                 entry["last_seen"] = run_ts
+            if status not in (413, 415):  # too big or not text: skipped on purpose, not a failure
+                stats.failed += 1
             log(f"    - link {ref.url}: skipped (HTTP {status} or not a text page)")
             continue
         sha = content_sha(body, info.get("content-type", ""))
@@ -298,5 +301,5 @@ def sync_links(
         log(f"    + link {ref.label} ({urlsplit(ref.url).hostname})")
     manifest["checked_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     manifest["run"] = run_ts  # entries with this last_seen are the ones the course links to now
-    write_json(manifest_path, manifest, "")
+    write_json(manifest_path, manifest, token)
     return stats

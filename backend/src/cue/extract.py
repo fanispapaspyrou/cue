@@ -597,12 +597,14 @@ def source_year(r: SourceResult) -> str:
     return year
 
 
-def _excerpt(src: Source, pages: set[int]) -> str:
-    """Full text when short, else only the given pages (with their markers)."""
+def _excerpt(src: Source, pages: set[int], first: Sequence[int] = ()) -> str:
+    """Full text when short, else only the given pages (with their markers). Pages in `first`
+    (hand-in wording) are kept before the others when there are too many."""
     if src.chars <= FULL_TEXT_LIMIT:
         return src.render()
-    picked = [p for p in src.pages if p.n in pages][:EXCERPT_PAGES]
-    return "\n\n".join(f"[page {p.n}]\n{p.text}" for p in picked)
+    wanted = [p for p in src.pages if p.n in pages]
+    keep = {p.n for p in sorted(wanted, key=lambda p: (p.n not in first, p.n))[:EXCERPT_PAGES]}
+    return "\n\n".join(f"[page {p.n}]\n{p.text}" for p in wanted if p.n in keep)
 
 
 def assemble_prompt(ext: CourseExtraction) -> str:
@@ -632,7 +634,7 @@ def assemble_prompt(ext: CourseExtraction) -> str:
         else:
             lines.append("Facts: none noted, but the text has hand-in wording. Judge it yourself.")
         pages = {f.page for f in r.notes.facts} | set(hits)
-        text = _excerpt(s, pages)
+        text = _excerpt(s, pages, hits)
         if text:
             lines += ["Text:" if s.chars <= FULL_TEXT_LIMIT else "Text (excerpt):", text]
         lines.append("</source>")

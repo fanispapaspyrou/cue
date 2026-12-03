@@ -269,6 +269,13 @@ def _project_row(
         "title": redact_pii(str(project.get("title") or ""), secrets=secrets),
         "kind": str(project.get("kind") or "other"),
         "summary": redact_pii(str(project.get("summary") or ""), secrets=secrets),
+        "handin": _redact_sourced_items(project.get("handin"), secrets=secrets),
+        "obligation": (
+            project["obligation"]
+            if project.get("obligation") in ("required", "optional", "unclear")
+            else "unclear"
+        ),
+        "obligation_basis": _redact_sourced_items(project.get("obligation_basis"), secrets=secrets),
         "instructions": _redact_sourced_items(project.get("instructions"), secrets=secrets),
         "deliverables": _redact_sourced_items(project.get("deliverables"), secrets=secrets),
         "deadlines": _redact_deadlines(project.get("deadlines"), secrets=secrets),

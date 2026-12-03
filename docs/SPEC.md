@@ -396,6 +396,11 @@ What was built (2026-12-03, by Antigravity, reviewed and fixed here):
   and be @aueb.gr; the JWT's email claim alone is not trusted), the sign-up hook function, and
   `delete_my_account()` (security definer, deletes only the caller). pgTAP tests in
   `supabase/tests/rls.sql`.
+- `supabase/migrations/20261204000000_project_handin.sql` (2026-12-04): `projects.handin`,
+  `obligation` (`required | optional | unclear`, default `unclear`) and `obligation_basis`, so the
+  hosted API serves prompt version 2's fields. Apply it (`supabase db push`) before the next
+  `cue publish`: publishing to a database without these columns fails. Local `cue serve` fills the
+  same defaults for version 1 data, so both APIs return the same project shape.
 - `cue publish` / `cue check --publish` (`backend/src/cue/publish.py`, `supabase.py`). It refuses
   to publish when no course is extracted (that would delete every hosted course and, by cascade,
   the change history). Redaction also covers `source_id`, file URLs (a student number in a file

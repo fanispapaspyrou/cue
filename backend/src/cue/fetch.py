@@ -666,7 +666,7 @@ def _fetch_course(
 
     try:
         found = find_links(snap, urlsplit(client.base_url).hostname or "")
-        stats = sync_links(links, cdir, found, snap_ts, log)
+        stats = sync_links(links, cdir, found, snap_ts, log, token)
     except Exception as exc:  # linked pages are extra: never fail the course over them
         result.file_errors.append(f"links: {type(exc).__name__}: {exc}")
         log(f"    ! links: {type(exc).__name__}")

@@ -247,3 +247,17 @@ def test_rate_limited_page_stays_in_use_and_type_change_gets_new_file(tmp_path: 
 
 def test_bare_url_drops_trailing_punctuation() -> None:
     assert anchors("Δείτε https://www.aueb.gr/task.txt.") == [("https://www.aueb.gr/task.txt", "")]
+
+
+@respx.mock
+def test_sync_links_counts_a_page_that_is_gone_as_failed(tmp_path: Path) -> None:
+    gone = "https://prometheus.dmst.aueb.gr/~x/gone.txt"
+    respx.get(gone).mock(return_value=httpx.Response(404))
+    stats = sync_links(
+        LinkFetcher(delay=0),
+        tmp_path,
+        [LinkRef(gone, "g", "s")],
+        "20261202T100000Z",
+        log=lambda _m: None,
+    )
+    assert (stats.fetched, stats.failed) == (0, 1)
