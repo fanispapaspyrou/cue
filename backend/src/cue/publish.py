@@ -64,6 +64,34 @@ _PREFIXED_AM_RE = re.compile(
 # avoiding decimal numbers like 1234567.50 or .1234567.
 _BARE_AM_RE = re.compile(r"(?<![A-Za-z0-9Α-Ωα-ω.])\d{7}(?![A-Za-z0-9Α-Ωα-ω]|\.\d)")
 
+# A range of student numbers in an exam or lab schedule ("Τμήμα 1 (ΑΜ 8260001-8260034)",
+# "από p3220001 έως p3220500") names a group, not a person, so it is kept, but only when all hold:
+# - a whole-word label right before it (ΑΜ, Τμήμα N:, από): "Ομάδα: 8220045 - 8220112" is not kept;
+# - both ends the same length and prefix, sharing the first 4 digits (one cohort), ascending, and
+#   spanning at least _MIN_AM_RANGE numbers ("8220048-8220049" may be two students);
+# - standing alone, not inside a filename, email, path or URL (no _ . / @ + - or Latin next to it).
+# Only the student-number rules skip a kept range; emails, phones and paths run over all text.
+_AM_RANGE_RE = re.compile(
+    r"(?<![A-Za-zΑ-Ωα-ωά-ώ])"
+    r"(?P<label>(?:Α\.?\s*Μ\.?|A\.?\s*M\.?|τμ[ηή]μα\s*\d*|απ[οό])\s*[:(]?\s*)"
+    r"(?<![A-Za-z0-9_./@+-])(?P<p1>[pPtTfFmMdDsSπΠτΤφΦ]?)(?P<n1>\d{7,8})"
+    r"\s*(?:[-–—]|έως|εως|ως|to|until)\s*"
+    r"(?P<p2>[pPtTfFmMdDsSπΠτΤφΦ]?)(?P<n2>\d{7,8})(?![A-Za-z0-9_./@+-])",
+    re.IGNORECASE,
+)
+_MIN_AM_RANGE = 10
+
+
+def _is_am_range(match: re.Match[str]) -> bool:
+    n1, n2 = match["n1"], match["n2"]
+    return (
+        match["p1"].lower() == match["p2"].lower()
+        and len(n1) == len(n2)
+        and n1[:4] == n2[:4]
+        and int(n2) - int(n1) + 1 >= _MIN_AM_RANGE
+    )
+
+
 # Absolute local paths (error messages): they carry the developer's home folder name.
 # Only where a path starts (not inside a URL such as https://host/variables).
 _LOCAL_PATH_RE = re.compile(r"(?<![\w./-])(?:/Users|/home|/private|/var|/tmp)/[^\s'\"]*")
@@ -92,8 +120,9 @@ def _replace_gr_phone(match: re.Match[str]) -> str:
     return REDACTED if len(_digits_only(raw)) == 10 else raw
 
 
-def redact_pii(text: str, *, secrets: Sequence[str] = ()) -> str:
-    """Remove emails, phone numbers, AUEB student numbers, and any literal secret from text."""
+def redact_pii(text: str, *, secrets: Sequence[str] = (), keep_am_ranges: bool = True) -> str:
+    """Remove emails, phone numbers, AUEB student numbers, and any literal secret from text.
+    Student-number ranges in a schedule are kept unless keep_am_ranges is False (for URLs)."""
     out = text
     for secret in secrets:
         if secret:
@@ -102,22 +131,35 @@ def redact_pii(text: str, *, secrets: Sequence[str] = ()) -> str:
     out = _EMAIL_RE.sub(REDACTED, out)
     out = _INTL_PHONE_RE.sub(_replace_intl_phone, out)
     out = _GR_PHONE_RE.sub(_replace_gr_phone, out)
-    out = _LABELLED_AM_RE.sub(rf"\1\2{REDACTED}", out)
+    if not keep_am_ranges:
+        return _redact_student_numbers(out)
+    parts: list[str] = []
+    start = 0
+    for match in _AM_RANGE_RE.finditer(out):
+        if _is_am_range(match):
+            parts.append(_redact_student_numbers(out[start : match.start()]))
+            parts.append(match.group(0))
+            start = match.end()
+    parts.append(_redact_student_numbers(out[start:]))
+    return "".join(parts)
+
+
+def _redact_student_numbers(text: str) -> str:
+    out = _LABELLED_AM_RE.sub(rf"\1\2{REDACTED}", text)
     out = _PREFIXED_AM_RE.sub(REDACTED, out)
-    out = _BARE_AM_RE.sub(REDACTED, out)
-    return out
+    return _BARE_AM_RE.sub(REDACTED, out)
 
 
 def _sanitize_url(url: str, *, secrets: Sequence[str]) -> str:
     """Token stripped; a student number or email in the path (an uploaded file's name) is
     redacted too, even though that breaks the link: a dead link beats leaking it."""
-    return redact_pii(strip_token(url), secrets=secrets)
+    return redact_pii(strip_token(url), secrets=secrets, keep_am_ranges=False)
 
 
 def _redact_source(source: JSONDict, *, secrets: Sequence[str]) -> JSONDict:
     out = dict(source)
     if isinstance(out.get("source_id"), str):
-        out["source_id"] = redact_pii(out["source_id"], secrets=secrets)
+        out["source_id"] = redact_pii(out["source_id"], secrets=secrets, keep_am_ranges=False)
     if isinstance(out.get("quote"), str):
         out["quote"] = redact_pii(out["quote"], secrets=secrets)
     if isinstance(out.get("title"), str):

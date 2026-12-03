@@ -659,3 +659,44 @@ def test_bad_supabase_url_does_not_stop_fetch_config(
     assert load_config(env).moodle_url == MOODLE
     with pytest.raises(ConfigError):
         load_supabase_config(env)
+
+
+def test_redact_pii_keeps_student_number_ranges_but_not_single_numbers() -> None:
+    # Real shapes from a MATLAB midterm announcement: a range names a group, not a person.
+    for text in (
+        "Τμήμα 1 (ΑΜ 8260001-8260034), 11:00",
+        "ΤΜΗΜΑ 1:8260001-8260034ΤΡΙΤΗ 1/12",
+        "από p3220001 έως p3220500",
+        "ΑΜ 8220001 – 8220250 Τρίτη",
+    ):
+        assert redact_pii(text) == text
+    # Single numbers next to a kept range are still removed.
+    out = redact_pii("ΑΜ 8260001-8260034 εκτός του 8260012 (p3220045)")
+    assert out.startswith("ΑΜ 8260001-8260034 εκτός του ")
+    assert "8260012" not in out and "3220045" not in out
+
+
+def test_redact_pii_does_not_keep_what_only_looks_like_a_range() -> None:
+    leaks = {
+        "8220048-8220056": ("8220048", "8220056"),  # too narrow: may be two students
+        "ΑΜ 8260034-8260001": ("8260034", "8260001"),  # descending
+        "Ομάδα: 8220045 - 8220112": ("8220045", "8220112"),  # no schedule label
+        "ΑΜ 8220045 to 12345678": ("8220045",),  # different length
+        "ΑΜ p3220045-f3220112": ("3220045", "3220112"),  # different prefix
+        "ΑΜ 8220045-8230112": ("8220045", "8230112"),  # different cohort
+        "ΑΜ p3220045-p3220112_omada3.pdf": ("3220045", "3220112"),  # inside a filename
+        "ΑΜ john_8220001-8220099@gmail.com": ("john_", "@gmail.com"),  # inside an email
+        "ΑΜ x+8220001-8220099@aueb.gr": ("@aueb.gr",),
+        "Τηλ 210 8203645 - 8203699": ("8203645",),  # a phone number
+        "Team 8220045 - 8220112": ("8220045", "8220112"),  # "am" inside a word is no label
+        "Exam 8220045-8220112": ("8220045", "8220112"),
+        "Program: p3220045 - p3220112": ("3220045", "3220112"),
+        "Email from 8220045 - 8220112": ("8220045", "8220112"),
+        "/Users/fanis_8220001-8220099/x": ("fanis",),  # a local path
+    }
+    for text, forbidden in leaks.items():
+        out = redact_pii(text)
+        for part in forbidden:
+            assert part not in out, f"{part!r} leaked from {text!r}: {out!r}"
+    # Filenames and URLs never keep a range.
+    assert "8260001" not in redact_pii("Τμήμα 1 (ΑΜ 8260001-8260034).pdf", keep_am_ranges=False)
