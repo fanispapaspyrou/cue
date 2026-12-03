@@ -296,6 +296,12 @@ Implementation notes (Phase 5a):
 - `cue publish` also syncs `events.json` and `hackathons.json` when present in `data/`, reads
   existing remote rows before writing so unchanged rows are skipped (reporting 0 changed rows),
   and `cue schedule install --publish` passes `--publish` to `cue check`.
+- A failed extraction (e.g. the Anthropic API refusing calls) still writes `extraction.json` with
+  `errors` and no projects. `cue serve` and `cue publish` then show the projects of the newest
+  error-free `extractions/<stamp>.json` with the failed run's `errors` (and the good run's
+  `generated`), so the hosted projects are not deleted and the UI lists the course as incomplete.
+  With no error-free run, the course shows its errors and no projects. If a new year's first run
+  fails, last year's projects stay up (flagged incomplete) until a clean run. Decided 2026-12-03.
 - When `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are unset (local `cue serve`),
   the frontend stays in no-login local mode; when set, signed-out visitors see only the landing
   page on `/` and deep links redirect to `/login`.
