@@ -1,4 +1,4 @@
-"""Command line entry point: fetch, extract, check, changes, schedule, skip, serve."""
+"""Command line entry point: fetch, extract, check, changes, schedule, skip, serve, publish."""
 
 from __future__ import annotations
 
@@ -25,7 +25,13 @@ from cue.check import (
     mark_pending,
     record_check_result,
 )
-from cue.config import ConfigError, load_config, parse_env_file
+from cue.config import (
+    ConfigError,
+    load_config,
+    load_supabase_config,
+    optional_moodle_token,
+    read_env_files,
+)
 from cue.extract import (
     LLM,
     SCREEN_MODEL,
@@ -41,7 +47,9 @@ from cue.extract import (
 )
 from cue.fetch import CourseResult, FetchReport, fetch, set_skipped, skipped_courses
 from cue.moodle import InvalidTokenError, MoodleClient, MoodleError
+from cue.publish import PublishError, PublishReport, publish
 from cue.schedule import ScheduleError, install_schedule, schedule_status, uninstall_schedule
+from cue.supabase import SupabaseClient, SupabaseError
 
 ATHENS = ZoneInfo("Europe/Athens")
 EXIT_OK, EXIT_PARTIAL, EXIT_FATAL = 0, 1, 2
@@ -271,7 +279,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
 def _resolve_data_dir(data_dir_arg: str | None, env_file: str) -> Path:
     if data_dir_arg:
         return Path(data_dir_arg)
-    file_values = parse_env_file(Path(env_file))
+    file_values = read_env_files(Path(env_file))
     return Path(os.environ.get("CUE_DATA_DIR") or file_values.get("CUE_DATA_DIR") or "data")
 
 
@@ -364,7 +372,60 @@ def cmd_check(args: argparse.Namespace) -> int:
         client.close()
     print_check_summary(report)
     record_check_result(data_dir, at=started, result="partial" if report.has_errors else "ok")
+    if args.publish:
+        if report.has_errors:
+            print("Skipping publish because the check had errors.", file=sys.stderr)
+            return EXIT_PARTIAL
+        pub_code = _run_publish(
+            data_dir=data_dir,
+            env_file=Path(args.env_file),
+            extra_secrets=(config.moodle_token,),
+        )
+        if pub_code != EXIT_OK:
+            return pub_code
     return EXIT_PARTIAL if report.has_errors else EXIT_OK
+
+
+def print_publish_summary(report: PublishReport) -> None:
+    order = ("courses", "projects", "changes", "status", "events", "hackathons")
+    parts: list[str] = []
+    for name in order:
+        diff = report.tables.get(name)
+        if diff is None:
+            continue
+        if diff.deleted:
+            parts.append(f"{name}: {diff.upserted} upserted, {diff.deleted} deleted")
+        else:
+            parts.append(f"{name}: {diff.upserted} changed")
+    total = report.changed_rows
+    word = "row" if total == 1 else "rows"
+    detail = f" ({', '.join(parts)})" if parts else ""
+    print(f"Published to Supabase: {total} changed {word}{detail}.")
+
+
+def _run_publish(*, data_dir: Path, env_file: Path, extra_secrets: tuple[str, ...] = ()) -> int:
+    try:
+        sb = load_supabase_config(env_file, need_secret=True)
+    except ConfigError as exc:
+        print(f"Config error: {exc}", file=sys.stderr)
+        return EXIT_FATAL
+    moodle_token = optional_moodle_token(env_file)
+    secrets = tuple(s for s in (*extra_secrets, moodle_token, sb.secret_key) if s)
+    client = SupabaseClient(sb.url, secret_key=sb.secret_key)
+    try:
+        pub_report = publish(client, data_dir, secrets=secrets)
+    except (SupabaseError, PublishError, ValueError) as exc:
+        print(f"Publish error: {client.redact(str(exc), secrets)}", file=sys.stderr)
+        return EXIT_FATAL
+    finally:
+        client.close()
+    print_publish_summary(pub_report)
+    return EXIT_OK
+
+
+def cmd_publish(args: argparse.Namespace) -> int:
+    data_dir = _resolve_data_dir(args.data_dir, args.env_file)
+    return _run_publish(data_dir=data_dir, env_file=Path(args.env_file))
 
 
 def cmd_changes(args: argparse.Namespace) -> int:
@@ -394,6 +455,7 @@ def cmd_schedule_install(args: argparse.Namespace) -> int:
             data_dir=data_dir,
             env_file=Path(args.env_file),
             notify=args.notify,
+            publish=args.publish,
             max_cost=args.max_cost,
         )
     except ScheduleError as exc:
@@ -520,6 +582,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument(
         "--notify", action="store_true", help="show a macOS notification when something changed"
     )
+    c.add_argument(
+        "--publish",
+        action="store_true",
+        help="publish updated data to Supabase after a successful check",
+    )
     c.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
     c.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
     c.set_defaults(func=cmd_check)
@@ -537,6 +604,11 @@ def build_parser() -> argparse.ArgumentParser:
     si.add_argument("--every", type=int, default=60, help="minutes between checks (default 60)")
     si.add_argument(
         "--notify", action="store_true", help="show a macOS notification when something changed"
+    )
+    si.add_argument(
+        "--publish",
+        action="store_true",
+        help="pass --publish to `cue check` so hosted data stays fresh",
     )
     si.add_argument(
         "--max-cost",
@@ -566,6 +638,11 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
     sv.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
     sv.set_defaults(func=cmd_serve)
+
+    pb = sub.add_parser("publish", help="Upload sanitized project data to Supabase")
+    pb.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
+    pb.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
+    pb.set_defaults(func=cmd_publish)
 
     return parser
 

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createBrowserRouter, Outlet, ScrollRestoration, useLocation } from 'react-router'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createBrowserRouter, Navigate, Outlet, ScrollRestoration, useLocation } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { announcement, buildFeed, type Data, type Feed, isNew, isNewChange } from './feed'
 import { ChangesPage } from './changes'
@@ -7,17 +7,18 @@ import { AccountPage } from './account'
 import { CalendarPage } from './calendar-page'
 import { Home } from './home'
 import { ItemPage } from './item'
-import { loadData } from './load'
+import { loadData, UnauthorizedError } from './load'
 import { Login } from './login'
 import { SectionPage } from './section'
 import { Start } from './start'
 import { Note } from './note'
 import { notify, useNotify } from './notify'
-import { readSaved, save } from './saved'
+import { clearSaved, readSaved, save } from './saved'
+import { authEnabled, signOut, useSession } from './session'
 import { AppContext, type AppState } from './state'
 import { useStored } from './stored'
 import { useDark } from './theme'
-import { type Lang, type Text, TextContext, texts } from './text'
+import { type Lang, type Text, TextContext, texts, useText } from './text'
 import { athensWall } from './time'
 
 const REFRESH = 5 * 60_000
@@ -40,6 +41,26 @@ function useAnnouncements(feed: Feed | null, now: number, t: Text, on: boolean) 
   }, [feed, now, t, on])
 }
 
+/** In hosted mode, keep course pages behind @aueb.gr sign-in. Local `cue serve` needs no login. */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const t = useText()
+  const session = useSession()
+  const { pathname, search } = useLocation()
+  if (!authEnabled) return <>{children}</>
+  if (!session.ready) {
+    return (
+      <main tabIndex={-1} className="min-h-dvh outline-none">
+        <title>cue</title>
+        <p className="sr-only">{t.loading}</p>
+      </main>
+    )
+  }
+  if (!session.token) {
+    return <Navigate to="/login" replace state={{ from: `${pathname}${search}` }} />
+  }
+  return <>{children}</>
+}
+
 export function App() {
   const [lang, setLang] = useStored<Lang>('cue.lang', browserLang)
   const [opened, setOpened] = useStored('cue.opened', NONE)
@@ -48,17 +69,22 @@ export function App() {
   const [savedAt, setSavedAt] = useState<number | null>(null)
   const [date, setDate] = useState(() => new Date())
   const [dark] = useDark()
+  const session = useSession()
   const t = texts[lang]
+
+  const canLoad = !authEnabled || (session.ready && session.token !== null)
+  const token = session.token
 
   const last = useRef<Data | null>(null)
   // Loads can overlap, for example when a laptop wakes up. An older one never undoes a newer one.
   const started = useRef(0)
   const applied = useRef(0)
   const load = useCallback(async () => {
+    if (!canLoad) return
     const run = ++started.current
     try {
       // The saved copy fills in for a list that fails, so one bad answer never empties it.
-      const fresh = await loadData(last.current ?? (await readSaved())?.data ?? null)
+      const fresh = await loadData(last.current ?? (await readSaved())?.data ?? null, token)
       if (run < applied.current) return
       applied.current = run
       last.current = fresh
@@ -66,7 +92,18 @@ export function App() {
       setFailed(false)
       setSavedAt(null)
       void save(fresh)
-    } catch {
+    } catch (err) {
+      if (run < applied.current) return
+      if (err instanceof UnauthorizedError && authEnabled) {
+        applied.current = run
+        last.current = null
+        setData(null)
+        setFailed(false)
+        setSavedAt(null)
+        void clearSaved()
+        void signOut()
+        return
+      }
       // Nothing on screen yet: show the copy from last time, and say so.
       const saved = last.current ? null : await readSaved()
       if (run < applied.current) return
@@ -78,10 +115,19 @@ export function App() {
       setFailed(true)
     }
     setDate(new Date())
-  }, [])
+  }, [canLoad, token])
 
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- load() only sets state after the response
+    if (!canLoad) {
+      // Signed out (or still checking): invalidate any in-flight load and drop held data.
+      applied.current = ++started.current
+      last.current = null
+      // oxlint-disable-next-line react/set-state-in-effect -- clearing state on sign-out
+      setData(null)
+      setFailed(false)
+      setSavedAt(null)
+      return
+    }
     void load()
     const refresh = setInterval(() => void load(), REFRESH)
     const tick = setInterval(() => setDate(new Date()), 60_000)
@@ -96,7 +142,7 @@ export function App() {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onVisible)
     }
-  }, [load])
+  }, [canLoad, load])
 
   useEffect(() => {
     document.documentElement.lang = lang
@@ -163,18 +209,18 @@ const router = createBrowserRouter([
   {
     element: <Root />,
     children: [
-      { path: '/projects', element: <SectionPage section="projects" /> },
-      { path: '/projects/:id', element: <ItemPage section="projects" /> },
-      { path: '/events', element: <SectionPage section="events" /> },
-      { path: '/events/:id', element: <ItemPage section="events" /> },
-      { path: '/hackathons', element: <SectionPage section="hackathons" /> },
-      { path: '/hackathons/:id', element: <ItemPage section="hackathons" /> },
-      { path: '/calendar', element: <CalendarPage /> },
-      { path: '/changes', element: <ChangesPage /> },
+      { path: '/projects', element: <RequireAuth><SectionPage section="projects" /></RequireAuth> },
+      { path: '/projects/:id', element: <RequireAuth><ItemPage section="projects" /></RequireAuth> },
+      { path: '/events', element: <RequireAuth><SectionPage section="events" /></RequireAuth> },
+      { path: '/events/:id', element: <RequireAuth><ItemPage section="events" /></RequireAuth> },
+      { path: '/hackathons', element: <RequireAuth><SectionPage section="hackathons" /></RequireAuth> },
+      { path: '/hackathons/:id', element: <RequireAuth><ItemPage section="hackathons" /></RequireAuth> },
+      { path: '/calendar', element: <RequireAuth><CalendarPage /></RequireAuth> },
+      { path: '/changes', element: <RequireAuth><ChangesPage /></RequireAuth> },
       { path: '/account', element: <AccountPage /> },
       { path: '/login', element: <Login /> },
       { path: '/', element: <Start /> },
-      { path: '*', element: <Home /> },
+      { path: '*', element: <RequireAuth><Home /></RequireAuth> },
     ],
   },
 ])

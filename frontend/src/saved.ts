@@ -27,3 +27,13 @@ export async function readSaved(): Promise<Saved | null> {
     return null
   }
 }
+
+/** Drop cached course data on sign-out or account deletion so the next visitor never sees it. */
+export async function clearSaved() {
+  try {
+    const cache = await caches.open(CACHE)
+    await cache.delete(KEY)
+  } catch {
+    // Storage blocked or unavailable.
+  }
+}

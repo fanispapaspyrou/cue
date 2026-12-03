@@ -46,10 +46,18 @@ const cueApi = process.env.CUE_API ?? 'http://127.0.0.1:8765'
  *  files you write. The change log and status need `cue serve`. What does not exist is a 404. */
 function localApi(): Plugin {
   const proxy: Connect.NextHandleFunction = (req, res, next) => {
-    fetch(new URL(req.originalUrl ?? req.url ?? '/', cueApi), { signal: AbortSignal.timeout(15_000) })
+    const headers: Record<string, string> = {}
+    if (typeof req.headers.authorization === 'string') headers.authorization = req.headers.authorization
+    if (typeof req.headers['content-type'] === 'string') headers['content-type'] = req.headers['content-type']
+    fetch(new URL(req.originalUrl ?? req.url ?? '/', cueApi), {
+      method: req.method,
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    })
       .then(async (answer) => {
         res.statusCode = answer.status
-        res.setHeader('Content-Type', answer.headers.get('content-type') ?? 'application/json')
+        const ct = answer.headers.get('content-type')
+        if (ct) res.setHeader('Content-Type', ct)
         res.end(Buffer.from(await answer.arrayBuffer()))
       })
       .catch(() => next()) // not running: fall back to reading the files

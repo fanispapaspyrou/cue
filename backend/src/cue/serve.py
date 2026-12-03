@@ -1,27 +1,48 @@
-"""Phase 4: `cue serve`, read-only JSON from data/ for the web UI.
+"""Phase 4 & 5a: `cue serve` (local data/) and `vercel_app` (hosted Supabase mode).
 
-Bound to 127.0.0.1 by the CLI: one user on their own Mac, so there is no login. Every response
-comes from files `cue fetch/extract/check` wrote; nothing is cached, so a check that finishes
-while the server runs shows up on the next request. No response carries a token or a local path.
+Local `cue serve` binds to 127.0.0.1 with no login and reads files `cue fetch/extract/check` wrote.
+When `SUPABASE_URL` is set (Vercel), `vercel_app` reads from Supabase with the same response
+shapes, forwarding the caller's `Authorization: Bearer` token alongside `SUPABASE_PUBLISHABLE_KEY`
+so Postgres row-level security decides, and answering 401 without a bearer token.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Query
+import httpx
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from cue.changes import load_changes, parse_since
 from cue.check import pending_extractions
+from cue.config import load_supabase_config
 from cue.extract import assign_project_ids, course_dirs, normalise
 from cue.fetch import clean_text, read_json
+from cue.supabase import SupabaseAuthError, SupabaseClient, SupabaseError
 
 JSONDict = dict[str, Any]
+
+COURSE_COLUMNS = (
+    "id,shortname,fullname,generated,academic_year,errors,open_questions,"
+    "models,prompt_version,quotes"
+)
+PROJECT_COLUMNS = (
+    "id,course_id,position,title,kind,summary,instructions,deliverables,"
+    "deadlines,rules,grading,conflicts"
+)
+CHANGE_COLUMNS = (
+    "id,course_id,course_shortname,project_id,detected,category,kind,title,"
+    "summary,source,before,after"
+)
+STATUS_COLUMNS = "last_check,last_full_fetch,last_attempt,last_result,last_error,pending_extract"
+EVENT_COLUMNS = "id,title,summary,starts,ends,place,price,url,announced"
+HACKATHON_COLUMNS = "id,title,summary,apply_by,starts,ends,place,team,prize,url,announced"
 
 
 def _course_meta(cdir: Path) -> JSONDict:
@@ -98,6 +119,159 @@ def _project_of(event: JSONDict, projects: list[JSONDict]) -> str | None:
     return None
 
 
+# ---------- shared builders used by both `cue serve` and `cue publish` ----------
+
+
+def build_courses(data_dir: Path) -> list[JSONDict] | None:
+    """Return every active course for the UI, or None when no course has been extracted yet."""
+    dirs = course_dirs(data_dir)
+    if not any((d / "extraction.json").is_file() for d in dirs):
+        return None
+    return [_safe_read(d) for d in dirs]
+
+
+def build_changes(
+    data_dir: Path,
+    *,
+    since: datetime | None = None,
+    course_ids: Sequence[int] = (),
+) -> list[JSONDict]:
+    """Return change log events across active courses, newest first, with course and project_id."""
+    out: list[JSONDict] = []
+    for cdir in course_dirs(data_dir, tuple(course_ids)):
+        meta = _course_meta(cdir)
+        projects = list(_safe_read(cdir).get("projects") or [])
+        for _short, ev in load_changes(data_dir, course_ids=(meta["id"],), since=since):
+            item = {**ev, "course": {"id": meta["id"], "shortname": meta["shortname"]}}
+            if ev.get("category") == "project" and not ev.get("project_id"):
+                pid = _project_of(ev, projects)
+                if pid:
+                    item["project_id"] = pid
+            out.append(item)
+    out.sort(key=lambda e: str(e.get("detected") or ""), reverse=True)
+    return out
+
+
+def build_status(data_dir: Path) -> JSONDict:
+    """Return freshness and pending extraction status for `/api/status`."""
+    state: JSONDict = read_json(data_dir / "check_state.json", {})
+    names = {_course_meta(d)["id"]: _course_meta(d)["shortname"] for d in course_dirs(data_dir)}
+    return {
+        "last_check": state.get("last_check"),
+        "last_full_fetch": state.get("last_full_fetch"),
+        "last_attempt": state.get("last_attempt"),
+        "last_result": state.get("last_result"),
+        "last_error": state.get("last_error"),
+        "pending_extract": [
+            {"id": cid, "shortname": names[cid]}
+            for cid in pending_extractions(data_dir)
+            if cid in names
+        ],
+    }
+
+
+def build_hand_written(data_dir: Path, name: str) -> list[JSONDict] | None:
+    """Read a hand-written list (`events` or `hackathons`), returning None if the file is absent."""
+    path = data_dir / f"{name}.json"
+    if not path.is_file():
+        return None
+    data: Any = read_json(path, None)
+    if not isinstance(data, list):
+        raise ValueError(f"{name}.json is not a list")
+    return [row for row in data if isinstance(row, dict)]
+
+
+# ---------- Supabase row -> API response mappers (same shapes as `cue serve`) ----------
+
+
+def _course_from_row(row: JSONDict) -> JSONDict:
+    raw_projects = row.get("projects")
+    projects_list = (
+        [p for p in raw_projects if isinstance(p, dict)] if isinstance(raw_projects, list) else []
+    )
+    projects_list.sort(key=lambda p: int(p.get("position") or 0))
+    out: JSONDict = {
+        "course": {
+            "id": row["id"],
+            "shortname": row.get("shortname") or "",
+            "fullname": row.get("fullname") or "",
+        },
+        "generated": row.get("generated") or "",
+        "errors": list(row.get("errors") or []),
+        "open_questions": list(row.get("open_questions") or []),
+        "projects": [
+            {
+                "id": p["id"],
+                "title": p["title"],
+                "kind": p["kind"],
+                "summary": p.get("summary") or "",
+                "instructions": list(p.get("instructions") or []),
+                "deliverables": list(p.get("deliverables") or []),
+                "deadlines": list(p.get("deadlines") or []),
+                "rules": list(p.get("rules") or []),
+                "grading": list(p.get("grading") or []),
+                "conflicts": list(p.get("conflicts") or []),
+            }
+            for p in projects_list
+        ],
+    }
+    for optional in ("academic_year", "models", "prompt_version", "quotes"):
+        if row.get(optional) is not None:
+            out[optional] = row[optional]
+    return out
+
+
+def _change_from_row(row: JSONDict) -> JSONDict:
+    out: JSONDict = {
+        "id": row["id"],
+        "detected": row["detected"],
+        "category": row["category"],
+        "kind": row["kind"],
+        "title": row.get("title") or "",
+        "summary": row.get("summary") or "",
+        "source": row.get("source") or {},
+        "before": row.get("before"),
+        "after": row.get("after"),
+        "course": {
+            "id": row["course_id"],
+            "shortname": row.get("course_shortname") or "",
+        },
+    }
+    if row.get("project_id"):
+        out["project_id"] = row["project_id"]
+    return out
+
+
+def _empty_status() -> JSONDict:
+    return {
+        "last_check": None,
+        "last_full_fetch": None,
+        "last_attempt": None,
+        "last_result": None,
+        "last_error": None,
+        "pending_extract": [],
+    }
+
+
+def _require_bearer(request: Request) -> str:
+    header = request.headers.get("authorization", "").strip()
+    scheme, _, token = header.partition(" ")
+    tok = token.strip()
+    if (
+        scheme.casefold() != "bearer"
+        or not tok
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in tok)
+    ):
+        raise HTTPException(401, "sign-in required")
+    return tok
+
+
+def _map_supabase_error(exc: SupabaseError) -> HTTPException:
+    if isinstance(exc, SupabaseAuthError):
+        return HTTPException(exc.status_code or 401, "sign-in required")
+    return HTTPException(502, "upstream data service unavailable")
+
+
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
@@ -109,10 +283,10 @@ def create_app(data_dir: Path, allowed_hosts: Sequence[str] = LOCAL_HOSTS) -> Fa
 
     @app.get("/api/courses")
     def courses() -> list[JSONDict]:
-        dirs = course_dirs(data_dir)
-        if not any((d / "extraction.json").is_file() for d in dirs):
+        items = build_courses(data_dir)
+        if items is None:
             raise HTTPException(404, "no extracted courses yet: run `cue extract`")
-        return [_safe_read(d) for d in dirs]
+        return items
 
     @app.get("/api/changes")
     def changes(
@@ -122,36 +296,11 @@ def create_app(data_dir: Path, allowed_hosts: Sequence[str] = LOCAL_HOSTS) -> Fa
             when = parse_since(since) if since else None
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        out: list[JSONDict] = []
-        for cdir in course_dirs(data_dir, tuple(course or ())):
-            meta = _course_meta(cdir)
-            projects = list(_safe_read(cdir).get("projects") or [])
-            for _short, ev in load_changes(data_dir, course_ids=(meta["id"],), since=when):
-                item = {**ev, "course": {"id": meta["id"], "shortname": meta["shortname"]}}
-                if ev.get("category") == "project" and not ev.get("project_id"):
-                    pid = _project_of(ev, projects)
-                    if pid:
-                        item["project_id"] = pid
-                out.append(item)
-        out.sort(key=lambda e: str(e.get("detected") or ""), reverse=True)
-        return out
+        return build_changes(data_dir, since=when, course_ids=tuple(course or ()))
 
     @app.get("/api/status")
     def status() -> JSONDict:
-        state: JSONDict = read_json(data_dir / "check_state.json", {})
-        names = {_course_meta(d)["id"]: _course_meta(d)["shortname"] for d in course_dirs(data_dir)}
-        return {
-            "last_check": state.get("last_check"),
-            "last_full_fetch": state.get("last_full_fetch"),
-            "last_attempt": state.get("last_attempt"),
-            "last_result": state.get("last_result"),
-            "last_error": state.get("last_error"),
-            "pending_extract": [
-                {"id": cid, "shortname": names[cid]}
-                for cid in pending_extractions(data_dir)
-                if cid in names
-            ],
-        }
+        return build_status(data_dir)
 
     def hand_written(name: str) -> JSONResponse:
         path = data_dir / f"{name}.json"
@@ -176,12 +325,128 @@ def create_app(data_dir: Path, allowed_hosts: Sequence[str] = LOCAL_HOSTS) -> Fa
     return app
 
 
+def create_hosted_app(
+    supabase_url: str,
+    publishable_key: str,
+    *,
+    allowed_hosts: Sequence[str] = LOCAL_HOSTS,
+    http: httpx.Client | None = None,
+) -> FastAPI:
+    """Hosted API backed by Supabase. Forwards the user's Bearer JWT so Postgres RLS decides."""
+    app = FastAPI(title="cue", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
+    client = SupabaseClient(supabase_url, publishable_key=publishable_key, http=http)
+
+    @app.get("/api/courses")
+    def courses(request: Request) -> list[JSONDict]:
+        token = _require_bearer(request)
+        try:
+            rows = client.select(
+                "courses",
+                params={
+                    "select": f"{COURSE_COLUMNS},projects({PROJECT_COLUMNS})",
+                    "order": "id.asc",
+                },
+                bearer_token=token,
+            )
+        except SupabaseError as exc:
+            raise _map_supabase_error(exc) from None
+        if not rows:
+            raise HTTPException(404, "no extracted courses yet")
+        return [_course_from_row(r) for r in rows]
+
+    @app.get("/api/changes")
+    def changes(
+        request: Request,
+        since: str | None = None,
+        course: Annotated[list[int] | None, Query()] = None,
+    ) -> list[JSONDict]:
+        token = _require_bearer(request)
+        try:
+            when = parse_since(since) if since else None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        params: list[tuple[str, str]] = [
+            ("select", CHANGE_COLUMNS),
+            ("order", "detected.desc"),
+        ]
+        if when is not None:
+            params.append(("detected", f"gte.{when.isoformat()}"))
+        if course:
+            params.append(("course_id", f"in.({','.join(str(cid) for cid in course)})"))
+        try:
+            # Past PostgREST's 1000-row cap, like `cue serve`, which returns every event.
+            rows = client.select_all("changes", params=params, bearer_token=token)
+        except SupabaseError as exc:
+            raise _map_supabase_error(exc) from None
+        return [_change_from_row(r) for r in rows]
+
+    @app.get("/api/status")
+    def status(request: Request) -> JSONDict:
+        token = _require_bearer(request)
+        try:
+            rows = client.select(
+                "status",
+                params={"select": STATUS_COLUMNS, "id": "eq.1"},
+                bearer_token=token,
+            )
+        except SupabaseError as exc:
+            raise _map_supabase_error(exc) from None
+        if not rows:
+            return _empty_status()
+        row = rows[0]
+        return {
+            "last_check": row.get("last_check"),
+            "last_full_fetch": row.get("last_full_fetch"),
+            "last_attempt": row.get("last_attempt"),
+            "last_result": row.get("last_result"),
+            "last_error": row.get("last_error"),
+            "pending_extract": list(row.get("pending_extract") or []),
+        }
+
+    @app.get("/api/events")
+    def events(request: Request) -> list[JSONDict]:
+        token = _require_bearer(request)
+        try:
+            return client.select(
+                "events",
+                params={"select": EVENT_COLUMNS, "order": "starts.asc"},
+                bearer_token=token,
+            )
+        except SupabaseError as exc:
+            raise _map_supabase_error(exc) from None
+
+    @app.get("/api/hackathons")
+    def hackathons(request: Request) -> list[JSONDict]:
+        token = _require_bearer(request)
+        try:
+            return client.select(
+                "hackathons",
+                params={"select": HACKATHON_COLUMNS, "order": "starts.asc"},
+                bearer_token=token,
+            )
+        except SupabaseError as exc:
+            raise _map_supabase_error(exc) from None
+
+    @app.delete("/api/me")
+    def delete_me(request: Request) -> Response:
+        token = _require_bearer(request)
+        try:
+            client.rpc("delete_my_account", bearer_token=token)
+        except SupabaseError as exc:
+            raise _map_supabase_error(exc) from None
+        return Response(status_code=204)
+
+    return app
+
+
 def vercel_app(env: Mapping[str, str] = os.environ) -> FastAPI:
-    """The app Vercel runs (backend/main.py). data/ never reaches Vercel (git-ignored and in
-    .vercelignore), so every route answers as for a fresh install until Phase 5 gives it storage.
-    The host check guards a server on 127.0.0.1 against DNS rebinding; behind Vercel's public
-    domains it has nothing to protect, and the Host Vercel forwards is not ours to list."""
-    data_dir = Path(env.get("CUE_DATA_DIR") or "data")
+    """The app Vercel runs (backend/main.py). When `SUPABASE_URL` is set, reads from Supabase
+    behind @aueb.gr auth; otherwise falls back to local `data/` as a fresh install."""
     # Anywhere but Vercel (uvicorn main:app, vercel dev) the guard stays: data/ may be real there.
     hosts: Sequence[str] = ["*"] if env.get("VERCEL") == "1" else LOCAL_HOSTS
+    if env.get("SUPABASE_URL", "").strip():
+        cfg = load_supabase_config(env=env, need_secret=False, need_publishable=True)
+        return create_hosted_app(cfg.url, cfg.publishable_key, allowed_hosts=hosts)
+    data_dir = Path(env.get("CUE_DATA_DIR") or "data")
     return create_app(data_dir, allowed_hosts=hosts)

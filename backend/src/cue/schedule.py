@@ -65,6 +65,7 @@ def build_plist(
     env_file: Path,
     workdir: Path,
     notify: bool = False,
+    publish: bool = False,
     max_cost: float = DEFAULT_MAX_COST,
     cmd: Sequence[str] | None = None,
 ) -> dict[str, Any]:
@@ -88,6 +89,8 @@ def build_plist(
     ]
     if notify:
         program_args.append("--notify")
+    if publish:
+        program_args.append("--publish")
 
     return {
         "Label": AGENT_LABEL,
@@ -111,6 +114,7 @@ def install_schedule(
     env_file: Path,
     workdir: Path | None = None,
     notify: bool = False,
+    publish: bool = False,
     max_cost: float = DEFAULT_MAX_COST,
     plist_path: Path | None = None,
     runner: Runner = _default_run,
@@ -130,6 +134,7 @@ def install_schedule(
         env_file=env_file,
         workdir=workdir or Path.cwd(),
         notify=notify,
+        publish=publish,
         max_cost=max_cost,
     )
     tmp = target.with_name(target.name + ".tmp")

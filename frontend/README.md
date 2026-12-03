@@ -63,14 +63,14 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 
 | | Now | Needs |
 |---|---|---|
-| Projects | Real, from `cue serve` (`GET /api/courses`). Vite proxies `/api` to it in dev, and reads `backend/data` itself only when it is not running (`vite.config.ts`) | Hosting (Phase 5) |
-| Events, hackathons | Empty, unless you write the two files above | A source, then two endpoints |
-| Find a team, find people | Shows groups from `GET /api/groups` (none yet). Yours stays in this browser (`src/groups.ts`); the UI says so | Accounts and a shared store |
-| Login | Only needed to join or start a team. Takes an aueb.gr email and remembers it in this browser (`src/session.ts`). **It protects nothing**: the address is not checked, and the page says so | A server that emails a sign-in link, and checks the session on every API call |
-| Delete account | Deletes your email, name, contact and teams from this browser, the only place they are (`src/session.ts`) | `DELETE /api/me`, called first, once the server has accounts |
-| Announcements | "New" marks, and notifications while cue is open. Every 5 minutes it re-reads the backend's files, not Moodle: nothing new appears until `cue fetch` and `cue extract` run again | Scheduled runs, and web push for when cue is closed |
-| Change log | Real, from `GET /api/changes?since=30d`: "What changed" on a project page, "Changed this week" on home, everything on `/changes` (`src/changes.tsx`). Seen state stays in this browser | A shared "seen" per student (Phase 5) |
-| Freshness | Real, from `GET /api/status`: "Moodle checked 12 minutes ago", and a warning when the last check failed or is over 2 hours old | — |
+| Projects | Real: locally from `cue serve` (`GET /api/courses`, Vite proxies `/api` and falls back to `backend/data`); hosted on Vercel from Supabase (`cue publish`) behind `@aueb.gr` sign-in | Per-student course selection and an official DMST source (Phase 5b) |
+| Events, hackathons | Empty unless `events.json` / `hackathons.json` exist locally (or are published to Supabase `events` / `hackathons`) | An automated source (Phase 5b) |
+| Find a team, find people | Shows groups from `GET /api/groups` (none yet). Yours stays in this browser (`src/groups.ts`); the UI says so | Shared teams store (`GET`/`POST` `/api/groups`, Phase 5b) |
+| Login | Real when hosted (`VITE_SUPABASE_URL` + `VITE_SUPABASE_PUBLISHABLE_KEY`): Supabase magic links for `@aueb.gr` only, "check your email" state, Bearer JWT sent on every `/api/*` call, landing page stays public and course data requires sign-in. Local `cue serve` still needs no login | — |
+| Delete account | When hosted, calls `DELETE /api/me` (which deletes the Supabase user via `delete_my_account()` RPC) before clearing local browser data and signing out; locally clears browser data only | Deleting shared groups once Phase 5b adds them |
+| Announcements | "New" marks, and notifications while cue is open. Kept fresh by scheduled `cue check --publish` | Web push for when cue is closed (Phase 5b) |
+| Change log | Real, from `GET /api/changes?since=30d` (local or Supabase): "What changed" on a project page, "Changed this week" on home, everything on `/changes` (`src/changes.tsx`). Seen state stays in this browser | A shared "seen" per student (Phase 5b) |
+| Freshness | Real, from `GET /api/status` (local or Supabase): "Moodle checked 12 minutes ago", and a warning when the last check failed or is over 2 hours old | — |
 
 ## Proposed API (to agree)
 
