@@ -9,8 +9,8 @@ cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}" || exit 0
 if [ -z "$(git status --porcelain 2>/dev/null)" ]; then
   exit 0
 fi
-if ! out=$( scripts/check.sh 2>&1 ); then
-  echo "checks failed (scripts/check.sh):" >&2
+if ! out=$( { scripts/check-fast.sh && uv run --frozen pytest -q; } 2>&1 ); then
+  echo "checks failed (check-fast + pytest):" >&2
   printf '%s\n' "$out" | tail -40 >&2
   exit 2
 fi

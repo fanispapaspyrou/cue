@@ -1,0 +1,24 @@
+import { createContext, use } from 'react'
+import type { Feed, Item } from './feed'
+
+export interface AppState {
+  /** null while loading. */
+  feed: Feed | null
+  failed: boolean
+  /** Set when there was no connection and this is the copy from last time: when it was loaded. */
+  savedAt: number | null
+  retry: () => void
+  /** Now, on the Athens clock (see time.ts). */
+  now: number
+  isNew: (item: Item) => boolean
+  markOpened: (id: string) => void
+  toggleLang: () => void
+}
+
+export const AppContext = createContext<AppState | null>(null)
+
+export function useApp(): AppState {
+  const state = use(AppContext)
+  if (!state) throw new Error('useApp outside App')
+  return state
+}

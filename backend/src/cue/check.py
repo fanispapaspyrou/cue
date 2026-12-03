@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cue.changes import KIND_LABELS, ChangeEvent, append_changes, diff_extractions, diff_snapshots
+from cue.changes import KIND_LABELS, ChangeEvent, record_project_changes, record_raw_changes
 from cue.extract import (
     LLM,
     AnthropicLLM,
@@ -24,7 +24,7 @@ from cue.extract import (
     log_run,
     previous_extraction,
 )
-from cue.fetch import FetchReport, Log, fetch, read_json, write_json
+from cue.fetch import CourseResult, FetchReport, Log, fetch, read_json, write_json
 from cue.moodle import (
     FunctionNotAllowedError,
     InvalidTokenError,
@@ -73,6 +73,7 @@ class CheckReport:
     project_events: dict[str, list[ChangeEvent]] = field(default_factory=dict)
     estimated_cost: float = 0.0
     extraction_skipped_reason: str = ""
+    pending_extract: list[int] = field(default_factory=list)  # left for a later run (cost guard)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -92,6 +93,7 @@ class CheckReport:
         return bool(
             self.errors
             or (self.fetch_report and self.fetch_report.has_errors)
+            or (self.fetch_report and any(c.file_errors for c in self.fetch_report.courses))
             or any(e.errors for e in self.extractions)
         )
 
@@ -165,6 +167,11 @@ def needs_daily_full_fetch(
     return age_seconds >= max_age_hours * 3600
 
 
+def _course_name(cdir: Path) -> str:
+    course: dict[str, Any] = read_json(cdir / "course.json", {})
+    return str(course.get("shortname") or cdir.name)
+
+
 def check_updates_since(client: MoodleClient, cid: int, since: int) -> list[dict[str, Any]]:
     """Ask Moodle what changed in course `cid` since unix time `since`."""
     payload = client.call("core_course_get_updates_since", courseid=cid, since=since)
@@ -174,13 +181,53 @@ def check_updates_since(client: MoodleClient, cid: int, since: int) -> list[dict
     return [inst for inst in instances if isinstance(inst, dict) and inst.get("updates")]
 
 
-def _save_check_state(data_dir: Path, *, checked_at: str, full_fetch_at: str | None = None) -> None:
+def _save_check_state(
+    data_dir: Path,
+    *,
+    checked_at: str,
+    full_fetch_at: str | None = None,
+    pending: list[int] | None = None,
+) -> None:
     path = data_dir / "check_state.json"
     state: dict[str, Any] = read_json(path, {})
     state["last_check"] = checked_at
     if full_fetch_at is not None:
         state["last_full_fetch"] = full_fetch_at
+    if pending is not None:
+        state["pending_extract"] = sorted(set(pending))
     write_json(path, state, "")
+
+
+def mark_pending(data_dir: Path, course_ids: Iterable[int]) -> None:
+    """Queue courses for the next `cue check` to extract (e.g. after a manual `cue fetch`)."""
+    ids = set(course_ids)
+    if not ids:
+        return
+    path = data_dir / "check_state.json"
+    state: dict[str, Any] = read_json(path, {})
+    state["pending_extract"] = sorted(ids | set(pending_extractions(data_dir)))
+    write_json(path, state, "")
+
+
+def clear_pending(data_dir: Path, course_ids: Iterable[int]) -> None:
+    """Courses just extracted successfully no longer wait for the next check."""
+    done = set(course_ids)
+    path = data_dir / "check_state.json"
+    state: dict[str, Any] = read_json(path, {})
+    if done and state.get("pending_extract"):
+        state["pending_extract"] = [c for c in pending_extractions(data_dir) if c not in done]
+        write_json(path, state, "")
+
+
+def pending_extractions(data_dir: Path) -> list[int]:
+    """Courses fetched earlier whose extraction the cost guard postponed."""
+    state: dict[str, Any] = read_json(data_dir / "check_state.json", {})
+    return [int(c) for c in state.get("pending_extract") or [] if str(c).isdigit()]
+
+
+def _course_id(cdir: Path) -> int:
+    course: dict[str, Any] = read_json(cdir / "course.json", {})
+    return int(course.get("id") or cdir.name.split("-", 1)[0])
 
 
 def send_notification(title: str, body: str) -> bool:
@@ -288,114 +335,132 @@ def check(
                 if req_cid not in known_ids and req_cid not in changed_ids:
                     changed_ids.append(req_cid)
 
-        if mode == "poll" and not changed_ids:
+        if mode == "poll" and not changed_ids and not pending_extractions(data_dir):
             report.requests = client.request_count
             _save_check_state(data_dir, checked_at=started_iso)
             return report
 
     report.courses_changed = list(changed_ids)
-
-    # Snapshot previous state BEFORE fetching so we can diff raw + project changes accurately.
-    prev_snaps: dict[int, Path] = {}
-    prev_extractions: dict[int, dict[str, Any]] = {}
-    for cdir in course_dirs(data_dir):
-        course_data: dict[str, Any] = read_json(cdir / "course.json", {})
-        cid = int(course_data.get("id") or cdir.name.split("-", 1)[0])
-        snap = latest_snapshot(cdir)
-        if snap is not None:
-            prev_snaps[cid] = snap
-        prev_ext = previous_extraction(cdir)
-        if prev_ext is not None:
-            prev_extractions[cid] = prev_ext
-
-    fetch_course_ids: Iterable[int] = changed_ids if mode == "poll" else wanted_ids
-    fetch_report = fetch(
-        client,
-        data_dir,
-        token=token,
-        since_days=since_days,
-        include_all=include_all,
-        course_ids=fetch_course_ids,
-        log=log,
-    )
-    report.fetch_report = fetch_report
-    report.requests = client.request_count
-    report.warnings.extend(fetch_report.warnings)
-
     detected_iso = now.isoformat(timespec="seconds")
-    fetched_ok = [c for c in fetch_report.courses if not c.errors]
 
-    # 1. Raw changes per fetched course (even if one file download failed, the new snapshot
-    # was already written; skipping it here would permanently miss those raw changes).
-    for cr in fetch_report.courses:
-        curr_snap = latest_snapshot(cr.dir)
-        prev_snap = prev_snaps.get(cr.id)
-        if prev_snap is None or curr_snap is None or prev_snap == curr_snap:
-            continue
-        raw_evs = diff_snapshots(
-            prev_snap, curr_snap, cr.dir, moodle_url=client.base_url, detected=detected_iso
+    # 1. Fetch, and log each course's raw changes as soon as its snapshot is written, so a run
+    # that stops halfway loses nothing (the baseline only moves once the changes are logged).
+    def log_raw(result: CourseResult) -> None:
+        if not result.snapshot:
+            return  # the course failed before its snapshot: nothing new to compare
+        added = record_raw_changes(
+            result.dir, moodle_url=client.base_url, token=token, detected=detected_iso
         )
-        course_meta: dict[str, Any] = read_json(
-            cr.dir / "course.json",
-            {"id": cr.id, "shortname": cr.shortname, "fullname": cr.fullname},
-        )
-        added = append_changes(cr.dir, course_meta, raw_evs, token=token)
         if added:
-            report.raw_events[cr.shortname] = added
+            report.raw_events[result.shortname] = added
 
-    # 2. Cost guard + extraction + project changes.
-    if fetched_ok:
-        dry_exts = [
-            extract_course(cr.dir, None, moodle_url=client.base_url, now=now) for cr in fetched_ok
-        ]
-        report.estimated_cost = estimate_cost(dry_exts)
-        if report.estimated_cost > max_cost:
+    fetch_report: FetchReport | None = None
+    if mode != "poll" or changed_ids:
+        fetch_report = fetch(
+            client,
+            data_dir,
+            token=token,
+            since_days=since_days,
+            include_all=include_all,
+            course_ids=changed_ids if mode == "poll" else wanted_ids,
+            log=log,
+            on_course=log_raw,
+        )
+        report.fetch_report = fetch_report
+        report.warnings.extend(fetch_report.warnings)
+    report.requests = client.request_count
+
+    # 2. What to extract: courses fetched now (a failed file download is fine) plus courses the
+    # cost guard postponed before.
+    candidates: dict[int, Path] = {}
+    if fetch_report is not None:
+        for cr in fetch_report.courses:
+            if not cr.errors and cr.snapshot:
+                candidates[cr.id] = cr.dir
+    old_pending = pending_extractions(data_dir)
+    for cdir in course_dirs(data_dir, tuple(old_pending)) if old_pending else []:
+        candidates.setdefault(_course_id(cdir), cdir)
+
+    # 3. Cost guard, per course and cheapest first: what fits now runs, the rest waits.
+    chosen: list[tuple[int, Path]] = []
+    postponed: list[int] = []
+    if candidates:
+        estimates = sorted(
+            (
+                estimate_cost([extract_course(cdir, None, moodle_url=client.base_url, now=now)]),
+                cid,
+                cdir,
+            )
+            for cid, cdir in candidates.items()
+        )
+        budget = max_cost
+        for cost, cid, cdir in estimates:
+            report.estimated_cost += cost
+            if cost <= budget:
+                budget -= cost
+                chosen.append((cid, cdir))
+            else:
+                postponed.append(cid)
+                if cost > max_cost:
+                    report.warnings.append(
+                        f"{_course_name(cdir)} alone needs ~${cost:.2f}, more than --max-cost "
+                        f"${max_cost:.2f}: run `cue extract --course {cid}` or raise --max-cost"
+                    )
+        if postponed:
+            names = ", ".join(_course_name(candidates[c]) for c in postponed)
             report.extraction_skipped_reason = (
-                f"estimated Claude cost ~${report.estimated_cost:.2f} exceeds "
-                f"--max-cost ${max_cost:.2f}; run `cue extract` or raise --max-cost"
+                f"estimated Claude cost ~${report.estimated_cost:.2f} is over --max-cost "
+                f"${max_cost:.2f}; postponed {names} to the next check (or run `cue extract`)"
             )
-            log(f"\nSkipping extraction: {report.extraction_skipped_reason}")
-        else:
-            active_llm: LLM = (
-                llm if llm is not None else _LazyLLM(llm_factory or (lambda: AnthropicLLM()))
-            )
-            try:
-                for cr in fetched_ok:
-                    ext = extract_course(
-                        cr.dir,
-                        active_llm,
-                        moodle_url=client.base_url,
-                        now=now,
-                        workers=workers,
-                        progress=log,
-                        track=report.extractions,
-                    )
-                    if ext.errors:
-                        continue
-                    curr_ext: Any = read_json(cr.dir / "extraction.json", None)
-                    prev_ext = prev_extractions.get(cr.id)
-                    proj_evs = diff_extractions(prev_ext, curr_ext, detected=detected_iso)
-                    course_meta = read_json(
-                        cr.dir / "course.json",
-                        {"id": cr.id, "shortname": cr.shortname, "fullname": cr.fullname},
-                    )
-                    added = append_changes(cr.dir, course_meta, proj_evs, token=token)
-                    if added:
-                        report.project_events[cr.shortname] = added
-            finally:
-                if isinstance(active_llm, _LazyLLM):
-                    active_llm.close()
-                if any(e.usage.calls for e in report.extractions):
-                    log_run(data_dir, started_iso, report.extractions)
+            log(f"\nPostponing extraction: {report.extraction_skipped_reason}")
+
+    # 4. Extract, then log project changes per course. Everything is queued first and a course
+    # leaves the queue only once extracted cleanly, so a crash or a bad API key loses nothing.
+    if candidates:
+        _save_check_state(data_dir, checked_at=started_iso, pending=list(candidates))
+    retry: list[int] = []
+    if chosen:
+        active_llm: LLM = (
+            llm if llm is not None else _LazyLLM(llm_factory or (lambda: AnthropicLLM()))
+        )
+        try:
+            for cid, cdir in chosen:
+                before = previous_extraction(cdir)
+                ext = extract_course(
+                    cdir,
+                    active_llm,
+                    moodle_url=client.base_url,
+                    now=now,
+                    workers=workers,
+                    progress=log,
+                    track=report.extractions,
+                )
+                if ext.errors:
+                    retry.append(cid)  # reported in the summary; tried again next check
+                    continue
+                added = record_project_changes(
+                    cdir, token=token, detected=detected_iso, fallback_prev=before
+                )
+                if added:
+                    report.project_events[ext.course.shortname] = added
+        finally:
+            if isinstance(active_llm, _LazyLLM):
+                active_llm.close()
+            if any(e.usage.calls for e in report.extractions):
+                log_run(data_dir, started_iso, report.extractions)
+    report.pending_extract = sorted({*postponed, *retry})
 
     full_at = (
         started_iso
         if mode in ("full", "daily_full", "fallback_full")
         and not wanted_ids
+        and fetch_report is not None
         and not fetch_report.has_errors
         else None
     )
-    _save_check_state(data_dir, checked_at=started_iso, full_fetch_at=full_at)
+    _save_check_state(
+        data_dir, checked_at=started_iso, full_fetch_at=full_at, pending=report.pending_extract
+    )
 
     if notify and report.all_new_events:
         ntitle, nbody = _notification_summary(report.all_new_events)

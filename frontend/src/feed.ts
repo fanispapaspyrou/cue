@@ -1,0 +1,229 @@
+import type { Text } from './text'
+import { athensWall, DAY, daysUntil, exact, formatWall, type Moment, parseWall } from './time'
+import type { AthensEvent, Course, Deadline, Group, Hackathon, Project } from './types'
+
+export const sections = ['projects', 'events', 'hackathons'] as const
+export type Section = (typeof sections)[number]
+
+export type Detail =
+  | { section: 'projects'; project: Project; course: Course }
+  | { section: 'events'; event: AthensEvent }
+  | { section: 'hackathons'; hackathon: Hackathon }
+
+/** One thing a student may act on, whatever it came from. */
+export type Item = Detail & {
+  id: string
+  title: string
+  /** Course or venue. */
+  context: string
+  /** The soonest moment still ahead, or the last one once it is over. */
+  next: Moment | null
+  /** What happens then: a deadline's name, or which hackathon date it is. */
+  nextWhat: string | { key: 'applyBy' | 'begins' | 'until' } | null
+  /** A project's chosen deadline, for its original wording and how sure it is. */
+  deadline: Deadline | null
+  /** Started and not finished: `next` is then the end. */
+  on: boolean
+  over: boolean
+  /** Unix seconds when it came out, 0 when unknown. */
+  announced: number
+}
+
+export interface Feed {
+  items: Item[]
+  /** Courses the backend could not read completely. */
+  incomplete: string[]
+  /** False when there is no course data at all, so nothing can be said about what is due. */
+  connected: boolean
+  groups: Group[]
+  problems: Data['problems']
+  /** When the oldest of the real courses was last read (Athens clock), null when unknown. */
+  readAt: number | null
+}
+
+const unproven = (d: Deadline) => d.sources.length === 0 || d.sources.some((s) => !s.verified)
+
+/** Not a date to rely on: the professor may move it, or nothing in the sources proves it. */
+export const isUnsure = (d: Deadline) =>
+  d.status === 'tentative' || d.status === 'unknown' || unproven(d)
+
+/** Everything a student should know before trusting a date, or ''. */
+export const warning = (d: Deadline, t: Text) =>
+  [t.status[d.status], unproven(d) && t.unverified].filter(Boolean).join(', ')
+
+const hash = (s: string) => {
+  let h = 5381
+  for (const c of s) h = (h * 33 + c.codePointAt(0)!) >>> 0
+  return h.toString(36)
+}
+
+export function projectItem(project: Project, course: Course, now: number): Item {
+  const dated = project.deadlines
+    .map((d) => {
+      const at = parseWall(d.due)
+      // An unsure date that went by proves nothing: keep the project in view, without a date.
+      return { d, at: at && at.ms < now && isUnsure(d) ? null : at }
+    })
+    .toSorted((a, b) => (a.at?.ms ?? Infinity) - (b.at?.ms ?? Infinity))
+  const ahead = dated.find((d) => d.at && d.at.ms >= now)
+  const undated = dated.some((d) => !d.at)
+  const over = dated.length > 0 && !ahead && !undated
+  const shown = ahead ?? (over ? dated.at(-1) : undated ? dated.find((d) => !d.at) : undefined)
+  const dates = [project.deadlines, project.instructions, project.deliverables, project.rules]
+    .flat()
+    .flatMap((x) => x.sources)
+    .map((s) => s.date ?? 0)
+    .filter((d) => d > 0)
+  return {
+    section: 'projects',
+    project,
+    course,
+    // Projects have no id in the data. The title is the only thing that stays put between runs.
+    id: `${course.course.id}-${hash(project.title)}`,
+    title: project.title,
+    context: course.course.fullname,
+    next: shown?.at ?? null,
+    nextWhat: shown?.d.what ?? null,
+    deadline: shown?.d ?? null,
+    on: false,
+    over,
+    // Newest, because a fresh brief often cites an old syllabus too.
+    announced: dates.length > 0 ? Math.max(...dates) : 0,
+  }
+}
+
+/** Something that starts on a day without a time is on from that morning. */
+const startMs = (m: Moment) => (m.hasTime ? m.ms : Math.floor(m.ms / DAY) * DAY)
+
+export function eventItem(event: AthensEvent, now: number): Item {
+  const starts = parseWall(event.starts)
+  // Without an end time, an event counts as on until its day is over.
+  const end = parseWall(event.ends)
+  const ends = end?.ms ?? parseWall(event.starts.slice(0, 10))?.ms
+  const on = starts !== null && end !== null && startMs(starts) <= now && end.ms >= now
+  return {
+    section: 'events',
+    event,
+    id: event.id,
+    title: event.title,
+    context: event.place,
+    next: on ? end : starts,
+    nextWhat: on ? { key: 'until' } : null,
+    deadline: null,
+    on,
+    over: ends !== undefined && ends < now,
+    announced: event.announced,
+  }
+}
+
+export function hackathonItem(hackathon: Hackathon, now: number): Item {
+  const apply = parseWall(hackathon.apply_by)
+  const canApply = apply !== null && apply.ms >= now
+  const starts = parseWall(hackathon.starts)
+  const ends = parseWall(hackathon.ends) ?? parseWall(hackathon.starts.slice(0, 10))
+  const on = !canApply && starts !== null && ends !== null && startMs(starts) <= now && ends.ms >= now
+  return {
+    section: 'hackathons',
+    hackathon,
+    id: hackathon.id,
+    title: hackathon.title,
+    context: hackathon.place,
+    next: canApply ? apply : on ? ends : starts,
+    nextWhat: { key: canApply ? 'applyBy' : on ? 'until' : 'begins' },
+    deadline: null,
+    on,
+    over: ends !== null && ends.ms < now,
+    announced: hackathon.announced,
+  }
+}
+
+/** Soonest first, then things without a date, then what is over (latest first). */
+export function inOrder(a: Item, b: Item): number {
+  if (a.over !== b.over) return a.over ? 1 : -1
+  const [x, y] = [a.next?.ms ?? Infinity, b.next?.ms ?? Infinity]
+  if (x === y) return 0
+  return a.over ? y - x : x - y
+}
+
+function oldestRead(courses: Course[]): number | null {
+  const times = courses.map((c) => Date.parse(c.generated)).filter((x) => !Number.isNaN(x))
+  return times.length > 0 ? athensWall(new Date(Math.min(...times))) : null
+}
+
+/** What the API gives. `courses` is null when there is no course data yet, which is not the same as
+ *  having no projects. */
+export interface Data {
+  courses: Course[] | null
+  events: AthensEvent[]
+  hackathons: Hackathon[]
+  groups: Group[]
+  /** Lists that failed to load, or had entries that could not be read. */
+  problems: ('events' | 'hackathons' | 'groups')[]
+}
+
+export function buildFeed({ courses, events, hackathons, groups, problems }: Data, date: Date): Feed {
+  const now = athensWall(date)
+  const seen = new Set<string>()
+  const projects = (courses ?? []).flatMap((c) =>
+    c.projects.map((p) => {
+      const item = projectItem(p, c, now)
+      while (seen.has(item.id)) item.id += 'x'
+      seen.add(item.id)
+      return item
+    }),
+  )
+  return {
+    items: [
+      ...projects,
+      ...events.map((e) => eventItem(e, now)),
+      ...hackathons.map((h) => hackathonItem(h, now)),
+    ].toSorted(inOrder),
+    incomplete: (courses ?? []).filter((c) => c.errors.length > 0).map((c) => c.course.fullname),
+    connected: courses !== null,
+    groups,
+    problems,
+    readAt: courses && oldestRead(courses),
+  }
+}
+
+export function isNew(item: Item, opened: string[], date: Date): boolean {
+  const age = date.getTime() / 1000 - item.announced
+  return !item.over && age < (7 * DAY) / 1000 && !opened.includes(item.id)
+}
+
+/** The big words: how far away something is, in the form that is quickest to read. */
+export function whenWords(item: Item, now: number, t: Text): string {
+  if (item.over) return t.over
+  if (item.on) return t.onNow
+  if (!item.next) return t.noDate
+  const days = daysUntil(item.next.ms, now)
+  if (days <= 0) return t.today
+  if (days === 1) return t.tomorrow
+  // You plan an evening by its day, and work by the time left.
+  if (item.section === 'events') {
+    const options: Intl.DateTimeFormatOptions =
+      days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'short' }
+    return formatWall(item.next.ms, t.locale, options)
+  }
+  return t.days(days)
+}
+
+/** The exact moment, without repeating what `whenWords` already said. */
+export function whenExact(item: Item, now: number, t: Text): string | null {
+  if (!item.next) return item.deadline?.due_text || item.deadline?.due || null
+  const days = daysUntil(item.next.ms, now)
+  const named = item.section === 'events' && !item.over && !item.on && days > 1 && days < 7
+  const full = exact(item.next, t.locale)
+  return named ? full.slice(full.indexOf(' ') + 1) : full
+}
+
+export function nextLabel(item: Item, t: Text): string | null {
+  return typeof item.nextWhat === 'object' && item.nextWhat ? t[item.nextWhat.key] : item.nextWhat
+}
+
+/** One sentence for a notification: "Projects: Databases, 12 days (Fri 18 Dec, 23:59)". */
+export function announcement(item: Item, now: number, t: Text): string {
+  const detail = whenExact(item, now, t)
+  const when = whenWords(item, now, t) + (detail ? ` (${detail})` : '')
+  return [nextLabel(item, t), when].filter(Boolean).join(': ')
+}

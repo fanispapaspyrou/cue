@@ -16,6 +16,8 @@ from cue.changes import (
     format_event,
     load_changes,
     parse_since,
+    record_project_changes,
+    record_raw_changes,
 )
 from cue.cli import main
 from cue.extract import ASSEMBLE_MODEL, extract_course
@@ -638,3 +640,128 @@ def test_parse_since_and_cli_changes(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert code == 0
     assert "[InfIntro]" in out and "deadline moved" in out
     assert "2026-12-20T23:59" in out and "2026-12-25T23:59" not in out
+
+
+# ---------- second review: baselines, numbers, repeated changes ----------
+
+
+def _module_snap(cdir: Path, name: str, *, visible: int) -> Path:
+    module = {"id": 301, "modname": "url", "name": "Brief link", "visible": visible}
+    return _make_snap(cdir, name, contents=[{"id": 1, "name": "S", "modules": [module]}])
+
+
+def test_repeated_change_is_logged_again(tmp_path: Path) -> None:
+    cdir = _course_dir(tmp_path)
+    a = _module_snap(cdir, "20261201T100000Z", visible=1)
+    b = _module_snap(cdir, "20261202T100000Z", visible=0)
+    c = _module_snap(cdir, "20261203T100000Z", visible=1)
+    d = _module_snap(cdir, "20261204T100000Z", visible=0)
+    course = {"id": 7, "shortname": "InfIntro"}
+    hidden1 = diff_snapshots(a, b, cdir, moodle_url=MOODLE, detected=DETECTED)
+    hidden2 = diff_snapshots(c, d, cdir, moodle_url=MOODLE, detected=DETECTED)
+    assert [e.kind for e in hidden1] == ["activity_hidden"]
+    assert append_changes(cdir, course, hidden1)
+    assert append_changes(cdir, course, hidden2)  # hidden again: a new event
+    # The same comparison re-run still adds nothing.
+    assert append_changes(cdir, course, diff_snapshots(c, d, cdir, moodle_url=MOODLE)) == []
+
+
+def test_raw_changes_resume_from_baseline_after_an_interrupted_run(tmp_path: Path) -> None:
+    cdir = _course_dir(tmp_path)
+    _module_snap(cdir, "20261201T100000Z", visible=1)
+    assert record_raw_changes(cdir, moodle_url=MOODLE, token="t") == []  # first: baseline only
+    # Two snapshots arrive before any diff runs (a run stopped after writing its snapshot).
+    _module_snap(cdir, "20261202T100000Z", visible=0)
+    _make_snap(
+        cdir,
+        "20261203T100000Z",
+        contents=[
+            {
+                "id": 1,
+                "name": "S",
+                "modules": [
+                    {"id": 301, "modname": "url", "name": "Brief link", "visible": 0},
+                    {"id": 302, "modname": "url", "name": "Slides", "visible": 1},
+                ],
+            }
+        ],
+    )
+    kinds = sorted(e.kind for e in record_raw_changes(cdir, moodle_url=MOODLE, token="t"))
+    assert kinds == ["activity_added", "activity_hidden"]
+    assert record_raw_changes(cdir, moodle_url=MOODLE, token="t") == []
+
+
+def test_project_changes_survive_a_manual_extract(tmp_path: Path) -> None:
+    cdir = _course_dir(tmp_path)
+    old = _base_extraction()
+    write(cdir / "extractions" / "20261201T100000Z.json", old)
+    write(cdir / "extraction.json", old)
+    assert record_project_changes(cdir, token="") == []  # first: baseline only
+
+    # `cue extract` (or check) writes a newer extraction with a moved deadline...
+    new = json.loads(json.dumps(old))
+    new["generated"] = "2026-12-02T10:00:00+00:00"
+    new["projects"][0]["deadlines"][0]["due"] = "2026-12-20T23:59"
+    write(cdir / "extractions" / "20261202T100000Z.json", new)
+    write(cdir / "extraction.json", new)
+    # ...and a failed one after it is not a baseline.
+    write(cdir / "extraction.json", {**new, "generated": "2026-12-03", "errors": ["API down"]})
+    assert record_project_changes(cdir, token="") == []
+    write(cdir / "extraction.json", new)
+    moved = record_project_changes(cdir, token="")
+    assert [e.kind for e in moved] == ["deadline_moved"]
+    assert record_project_changes(cdir, token="") == []
+
+
+def test_changed_numbers_and_swapped_words_are_not_rewording() -> None:
+    prev = _base_extraction()
+    prev["projects"][0]["rules"][0]["text"] = "Ομάδες έως 3 ατόμων"
+    prev["projects"][0]["rules"][0]["sources"] = []
+    prev["projects"][0]["deliverables"][0]["text"] = "Submit report in PDF"
+    prev["projects"][0]["deliverables"][0]["sources"] = []
+    curr = json.loads(json.dumps(prev))
+    curr["generated"] = "2026-12-02T10:00:00+00:00"
+    curr["projects"][0]["rules"][0]["text"] = "Ομάδες έως 4 ατόμων"
+    curr["projects"][0]["deliverables"][0]["text"] = "Submit report in Word"
+    kinds = sorted(e.kind for e in diff_extractions(prev, curr, detected=DETECTED))
+    assert kinds == ["deliverable_added", "deliverable_removed", "rule_added", "rule_removed"]
+
+
+def test_different_deadline_on_the_same_date_is_a_change() -> None:
+    prev = _base_extraction()
+    prev["projects"][0]["deadlines"][0]["what"] = "Proposal"
+    curr = json.loads(json.dumps(prev))
+    curr["projects"][0]["deadlines"][0]["what"] = "Presentation"
+    curr["projects"][0]["deadlines"][0]["sources"] = [
+        {"source_id": "post:9", "page": 1, "quote": "Presentations happen on 15/12 in class"}
+    ]
+    kinds = sorted(e.kind for e in diff_extractions(prev, curr, detected=DETECTED))
+    assert kinds == ["deadline_added", "deadline_removed"]
+
+
+def test_quote_overlap_with_new_numbers_is_a_change() -> None:
+    prev = _base_extraction()
+    rule = prev["projects"][0]["rules"][0]
+    rule["text"] = "The project is individual"
+    rule["sources"][0]["quote"] = "Η εργασία είναι ατομική για όλους"
+    curr = json.loads(json.dumps(prev))
+    c_rule = curr["projects"][0]["rules"][0]
+    c_rule["text"] = "The project is individual or in teams of up to 3"
+    c_rule["sources"][0]["quote"] = "Η εργασία είναι ατομική για όλους ή ομαδική έως 3 άτομα"
+    c_rule["sources"][0]["date"] = 2000  # the brief was re-uploaded with the new rule
+    kinds = sorted(e.kind for e in diff_extractions(prev, curr, detected=DETECTED))
+    assert kinds == ["rule_added", "rule_removed"]
+
+
+def test_near_copy_from_a_new_announcement_is_a_change() -> None:
+    prev = _base_extraction()
+    rule = prev["projects"][0]["rules"][0]
+    rule["text"] = "Attendance at the weekly lab is mandatory for every registered student here"
+    curr = json.loads(json.dumps(prev))
+    c_rule = curr["projects"][0]["rules"][0]
+    c_rule["text"] = "Attendance at the weekly lab is optional for every registered student here"
+    c_rule["sources"] = [
+        {"source_id": "post:77", "page": 1, "quote": "Η παρουσία είναι προαιρετική"}
+    ]
+    kinds = sorted(e.kind for e in diff_extractions(prev, curr, detected=DETECTED))
+    assert kinds == ["rule_added", "rule_removed"]

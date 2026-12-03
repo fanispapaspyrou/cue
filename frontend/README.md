@@ -1,17 +1,87 @@
 # cue frontend
 
-Not started yet (Phase 4 in [../docs/SPEC.md](../docs/SPEC.md)). Planned stack: TypeScript,
-React, Vite, Tailwind. The UI should be minimal, calm and scannable: built for students with
-ADHD and anyone overwhelmed by scattered course information.
+TypeScript, React, Vite, Tailwind. Calm and scannable: built for students with ADHD and anyone
+overwhelmed by scattered information.
 
-## What to show
+```bash
+npm install         # Node 22.22 or newer
+npm run dev         # http://localhost:5173
+npm test            # unit tests (dates, ordering, export)
+npm run e2e         # browser tests, desktop and phone (once: npx playwright install chromium)
+```
 
-- A list of this year's projects across courses, soonest deadline first.
-- One page per project: summary, instructions, deliverables, rules, grading, deadlines
-  (with status), conflicts and open questions. Every item shows its source and links to the
-  original on Moodle (`url`). Never host course files ourselves.
-- Mark `verified: false` sources clearly ("quote not found in the source").
-- Later: what changed since the last check (Phase 3), and a "Download .md" button.
+`npm run dev` shows what is in `../backend/data` and nothing else:
+
+- **Projects**, once `uv run cue extract` has run. Courses that were fetched but not extracted show up as
+  not fully read.
+- **Events and hackathons**, from `events.json` and `hackathons.json` there, if you write them: lists of
+  `AthensEvent` and `Hackathon` in `src/types.ts`.
+
+Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for tests and never ships.
+
+## Design rules
+
+- **The best UI is no UI.** Home is three parts with the next thing in each. No cards or
+  menus, and icons only at the top right. Anything more appears only when asked for.
+- **White first, ciel second.** White is the page. Ciel is for what matters: "New", buttons, today, the
+  open tab and things in the calendar. Parts of cue do not get their own colours. The dark mode button
+  swaps white for charcoal and keeps the same ciel. White is the default, whatever the device prefers. Everything
+  is set at the top of `src/styles.css`.
+- **The calendar holds everything**: every project deadline (not only the
+  next one), events, and each hackathon's closing date and days. Anything longer than a week marks only
+  its first and last day. Deadlines without a date are listed under the month, never dropped. Its logic
+  is in `src/calendar.ts`.
+- **One layout.** Left: when. Right: what. The same on every page (`Row` in `src/parts.tsx`).
+- **Say how far, then when.** "5 days" is large, the exact date is small.
+- **Every fact opens** to the professor's exact words and a link to Moodle. Unverified quotes are
+  flagged on the line itself, and an unsure date is flagged wherever it appears. Course files are never hosted here.
+- **"New"** shows for a week after something comes out, until opened.
+- **The first visit** to `/` shows the landing page (`src/landing.tsx`): download the app, or continue in the
+  browser. It is seen once, never in the installed app, and links to anything else skip it.
+- **The top right is for you**: "Download now" until cue is installed, notifications (the bell, filled when
+  on), dark mode, and your account. On phones these are on home only, as icons. Deleting your account takes a second press, and focus lands on Cancel.
+- **Old data says so.** Without a connection cue shows the copy from last time, with its date at the top.
+- **Motion only explains. The logo draws itself once per visit, then it, the open tab's line and the
+  title you tapped travel between pages. Months come from the side you head to, quotes unfold, and dark
+  mode spreads from its button. Everything takes under half a second except the logo's first drawing, and
+  all of it is off when the device asks for less motion. No scroll effects, no entrances, no loops. See
+  "Motion" in `src/styles.css`.
+- Greek or English from the browser, every string in `src/text.ts`. The font is Commissioner, which
+  is drawn for Greek as well as Latin.
+
+## The installed app (PWA)
+
+- `public/manifest.webmanifest` and `public/icons/` make it installable. "Download now" opens the
+  browser's install window, or says how to do it by hand in Safari and Firefox (`src/install.ts`). It is gone once installed. Chrome and
+  Edge remember it in normal tabs too, until they offer to install cue again. Safari and Firefox never say
+  when an app is removed, so there the button only goes away inside the app.
+- `src/sw.js` keeps the app's own files. The build adds the file list and a version (`vite.config.ts`). It
+  never touches `/api`: the app keeps its last good data itself (`src/saved.ts`), so it knows when it is old.
+- It only runs in a build: try it with `npm run build && npm run preview`. Anywhere but localhost, it needs https.
+
+## What is real and what is not yet
+
+| | Now | Needs |
+|---|---|---|
+| Projects | Real, from `extraction.json` through Vite (`vite.config.ts`) | FastAPI `GET /api/courses` |
+| Events, hackathons | Empty, unless you write the two files above | A source, then two endpoints |
+| Find a team, find people | Shows groups from `GET /api/groups` (none yet). Yours stays in this browser (`src/groups.ts`); the UI says so | Accounts and a shared store |
+| Login | Only needed to join or start a team. Takes an aueb.gr email and remembers it in this browser (`src/session.ts`). **It protects nothing**: the address is not checked, and the page says so | A server that emails a sign-in link, and checks the session on every API call |
+| Delete account | Deletes your email, name, contact and teams from this browser, the only place they are (`src/session.ts`) | `DELETE /api/me`, called first, once the server has accounts |
+| Announcements | "New" marks, and notifications while cue is open. Every 5 minutes it re-reads the backend's files, not Moodle: nothing new appears until `cue fetch` and `cue extract` run again | Scheduled runs, and web push for when cue is closed |
+| Change log | Not shown yet. The backend writes it since Phase 3 (shape below) | Vite or FastAPI serving each course's `changes.json` |
+
+## Proposed API (to agree)
+
+- `GET /api/courses`: a list of the `extraction.json` objects below (top-level `sources` can be left
+  out). A 404 means "no course data yet"; an empty list means no projects.
+- `GET /api/events`, `GET /api/hackathons`: lists of `AthensEvent` and `Hackathon` in `src/types.ts`.
+  Times are Athens time without an offset, like `due`. `announced` is unix seconds.
+- `GET /api/groups`, `POST /api/groups`, `POST` and `DELETE /api/groups/ID/me`: `Group` in
+  `src/types.ts`. Only send `contact` to people who are in the group.
+- `DELETE /api/me`: deletes the account, its groups and its place in other people's groups.
+- Projects have no id, so the UI derives one from the course id and the title. If a re-run rewords a
+  title, the project looks new and loses its team. A stable id from the backend would fix that.
 
 ## Data the backend produces today
 
@@ -71,5 +141,32 @@ content and must never be committed; build against a small made-up file in the s
 `source_id` prefixes: `file:<path>` (a file), `post:<id>` (an announcement), `assign:<id>`
 (a Moodle assignment), `page:<cmid>` (a Moodle page), `course:page` (the course page text).
 Entries of the top-level `sources[]` list use the key `id` for the same value.
+
+## Change log (`changes.json`, Phase 3)
+
+One file per course next to `extraction.json`, written by `cue check`, `cue fetch` and `cue extract`.
+Newest first, never rewritten, and an event never repeats.
+
+```jsonc
+{
+  "course": { "id": 47, "shortname": "InfIntro", "fullname": "…" },
+  "events": [
+    {
+      "id": "3f9c0a1b2c3d4e5f",          // stable: use it for "seen" and "New"
+      "detected": "2026-12-03T10:00:00+00:00",
+      "category": "project",              // "project" (from extraction) | "raw" (Moodle itself)
+      "kind": "deadline_moved",           // full list: KIND_LABELS in backend/src/cue/changes.py
+      "title": "Εργασία Εξαμήνου: Παράδοση",          // project: deadline
+      "summary": "2026-12-15T23:59 -> 2026-12-20T23:59",
+      "source": { "source_id": "post:501", "title": "…", "url": "https://edu.dmst.aueb.gr/…" },
+      "before": "2026-12-15T23:59",       // shape depends on kind; null when not relevant
+      "after": "2026-12-20T23:59"
+    }
+  ]
+}
+```
+
+Students mostly care about `category: "project"` events; `raw` ones (new file, activity renamed)
+are useful in a per-course "what changed on Moodle" list.
 
 Text is mostly Greek: pick fonts with full Greek support.

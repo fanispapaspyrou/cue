@@ -100,7 +100,7 @@ Out of scope for Phase 2: OCR for scans, change detection between runs (Phase 3)
 
 Pipeline: `sources -> text (cache) -> screen (cache) -> assemble (cache) -> verify -> extraction.json`.
 
-## Phase 3 scope (planned 2026-12-03): change detection and automatic updates
+## Phase 3 scope (done 2026-12-03): change detection and automatic updates
 Goal: cue notices by itself when something changes on Moodle, updates only what changed, and
 says in one plain list what is new: "new announcement", "brief replaced", "deadline moved".
 
@@ -109,8 +109,9 @@ course returns what changed since a time: new forum discussions (with ids), chan
 (`contentfiles`) and edited activities (`configuration`). It does not report section summaries.
 
 In scope:
-1. **Raw changes (no Claude).** After each fetch, compare the newest snapshot with the previous
-   one plus the file manifest. Events: file added / replaced (old copy in `files/.history/`) /
+1. **Raw changes (no Claude).** After each course in every fetch (`cue fetch` and `cue check`),
+   compare its newest snapshot with the last snapshot already compared (the per-course baseline in
+   `changes_state.json`) plus the file manifest. A run that stops halfway therefore loses nothing. Events: file added / replaced (old copy in `files/.history/`) /
    removed; announcement new / edited / new reply / removed; activity added / removed / renamed /
    hidden; section or activity description changed; assignment new / due date changed; new
    calendar event. Each event uses the Phase 2 source ids (`file:…`, `post:…`) and Moodle URLs.
@@ -122,13 +123,22 @@ In scope:
    in `extractions/<timestamp>.json`; `extraction.json` stays the latest.
 3. **Change log.** `courses/<id>-<short>/changes.json`: append-only, newest first, each event with
    a stable id (so re-running never duplicates), detected time, kind, title, source, before/after.
+   The id includes what it was compared against, so a change that happens again later (hidden,
+   shown, hidden again) is logged again. Rewording never changes a number: an item whose numbers
+   differ, or that shares under 80% of its words, is a real change. `cue extract` logs project
+   changes too, so the next check never compares past them.
 4. **`cue check`** (the cheap poll): per course, ask `core_course_get_updates_since` since the
    last successful fetch. Nothing changed: stop (about 5 requests in total). Something changed:
    fetch those courses, extract them, compute changes, print a short summary. Once a day it does
    a full fetch anyway, because section summaries are not covered. If the function is ever
-   refused, fall back to a full `cue fetch` (about 18 requests when nothing changed).
-5. **Cost guard.** Before extracting, `cue check` estimates the Claude cost (the dry-run logic)
-   and skips extraction above `--max-cost` (default $0.50), reporting it instead.
+   refused, fall back to a full `cue fetch` (about 18 requests when nothing changed). A file that
+   fails to download is reported (exit "partial") but does not fail its course: the course is
+   still extracted, the daily full fetch still counts, and that fetch retries the file.
+5. **Cost guard.** Before extracting, `cue check` estimates each course's Claude cost (the
+   dry-run logic) and extracts the cheapest first while the total stays under `--max-cost`
+   (default $0.50). The rest are postponed (`pending_extract` in `check_state.json`) and
+   extracted by the next check, even if Moodle has nothing new by then. `cue fetch` queues its
+   courses the same way (free when nothing changed: everything is cached).
 6. **`cue changes`** prints the log in plain language (`--since 7d`, `--course ID`).
 7. **Running by itself (macOS).** `cue schedule install --every 60` writes a launchd agent that
    runs `cue check` every 60 minutes while the Mac is on; `cue schedule uninstall` removes it.
@@ -162,6 +172,8 @@ How we'll verify:
 ```
 data/
   fetch_log.json                       # list of runs: started, finished, counts, errors
+  check_state.json                     # last check, last full fetch, courses waiting to extract
+  logs/check.log                       # scheduled `cue check` output
   site_info.json                       # token-free subset (userid, sitename, release)
   courses/<id>-<shortname>/
     course.json                        # enrolment record for this course
@@ -172,6 +184,9 @@ data/
     files/<section>/<filename>         # current version of every file
     files/.history/<timestamp>/...     # previous versions of changed files
     extraction.json                    # Phase 2 output: projects, sources, verified quotes
+    extractions/<UTC timestamp>.json   # every finished extraction (Phase 3 history)
+    changes.json                       # Phase 3 change log, newest first
+    changes_state.json                 # what the change log last compared against
     cache/text|notes|projects/         # Phase 2 caches (parsed text, stage 1, stage 2)
 ```
 `fileurl` values are stored without the token. The token is appended only at download time.
@@ -194,6 +209,12 @@ data/
 3. **Change detection**: see "Phase 3 scope" above.
 4. **Web UI**: FastAPI + React. Project list, then one page per project (instructions, deadlines
    with sources, change log, Download .md). Playwright e2e is added here.
+   Frontend built 2026-12-03 (see `frontend/README.md`), with the scope widened to three parts:
+   university projects, important events in Athens, and hackathons. Each announces new items and
+   lets students find a team or people to go with. A calendar shows all three together. Reading needs no
+   login; joining a team does. Still missing: FastAPI, showing the change log (the backend writes `changes.json` since Phase 3),
+   a source for events and hackathons, real sign-in (the login page takes an aueb.gr email but does not check it yet) and shared teams (both Phase 5), and push
+   notifications when cue is closed.
 5. **Multi-user**: @aueb.gr magic link, course selection, shared per-course fetching (fetched once,
    not per student), e-class via public announcement RSS
    (`/modules/announcements/rss.php?c=COURSECODE`), alerts.
@@ -213,7 +234,7 @@ data/
   `section/filename`, sanitized, and a module-id suffix is added on collision.
 
 ## Milestones
-1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection. 4. Web UI. 5. Multi-user + e-class.
+1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web UI. 5. Multi-user + e-class.
 
 ## Acceptance test (Phase 1)
 1. With a valid `.env`, run `uv run cue fetch`.

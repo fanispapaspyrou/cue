@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -24,7 +24,7 @@ from cue.fetch import (
     write_json,
 )
 from cue.moodle import strip_token
-from cue.sources import ATHENS, browser_url, html_to_text
+from cue.sources import ATHENS, browser_url, html_to_text, latest_snapshot
 
 Category = Literal["raw", "project"]
 
@@ -125,6 +125,19 @@ def make_event(
         before=before,
         after=after,
     )
+
+
+def with_basis(events: Sequence[ChangeEvent], basis: str) -> list[ChangeEvent]:
+    """Tie event ids to the state they were compared against.
+
+    Re-running the same comparison gives the same ids (no duplicates), but the same change
+    happening again later (hidden, shown, hidden again) compares against a newer basis and is
+    logged again."""
+    if not basis:
+        return list(events)
+    return [
+        replace(e, id=hashlib.sha256(f"{e.id}|{basis}".encode()).hexdigest()[:16]) for e in events
+    ]
 
 
 def _now_iso(detected: str | None) -> str:
@@ -809,24 +822,41 @@ def diff_snapshots(
     moodle_url: str = "",
     detected: str | None = None,
 ) -> list[ChangeEvent]:
-    """Compare two fetched snapshots of one course (no Claude calls)."""
+    """Compare two fetched snapshots of one course (no Claude calls).
+
+    Event ids depend on `prev_snap`'s name, so a repeated change gets a new id."""
     when = _now_iso(detected)
     course: dict[str, Any] = read_json(cdir / "course.json", {})
     cid = int(course.get("id") or (cdir.name.split("-", 1)[0] if cdir.name[0:1].isdigit() else 0))
-    return [
+    events = [
         *_diff_files(prev_snap, curr_snap, cdir, when),
         *_diff_announcements(prev_snap, curr_snap, moodle_url, when),
         *_diff_contents_and_pages(prev_snap, curr_snap, cid, moodle_url, when),
         *_diff_assignments(prev_snap, curr_snap, cid, moodle_url, when),
         *_diff_calendar(prev_snap, curr_snap, cid, moodle_url, when),
     ]
+    return with_basis(events, prev_snap.name)
 
 
 # ---------- project extraction diff ----------
 
 
+REWORD_SIMILARITY = 0.8  # fuzzy item match: higher than this is rewording, lower is a change
+
+
 def _words(text: str) -> set[str]:
-    return {w for w in (normalise(tok) for tok in re.split(r"\W+", text)) if len(w) >= 2}
+    """Normalised words; numbers count at any length ("3" vs "4" people per team)."""
+    toks = (normalise(tok) for tok in re.split(r"\W+", text))
+    return {w for w in toks if len(w) >= 2 or w.isdigit()}
+
+
+def _numbers(text: str) -> set[str]:
+    return {w for w in _words(text) if w.isdigit()}
+
+
+def _same_numbers(a: str, b: str) -> bool:
+    """Rewording never changes a number: "3 people" and "4 people" are different rules."""
+    return _numbers(a) == _numbers(b)
 
 
 def _jaccard(a: str, b: str) -> float:
@@ -873,6 +903,13 @@ def _quotes_overlap(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     return False
 
 
+def _related_deadlines(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Same date is not enough ("Proposal" and "Presentation" can share a day): the wording must
+    overlap or the same quote must back both."""
+    wa, wb = str(a.get("what") or ""), str(b.get("what") or "")
+    return (_jaccard(wa, wb) >= 0.3 and _same_numbers(wa, wb)) or _quotes_overlap(a, b)
+
+
 def _match_deadlines(
     prev_d: Sequence[Mapping[str, Any]], curr_d: Sequence[Mapping[str, Any]]
 ) -> tuple[list[tuple[int, int]], list[int], list[int]]:
@@ -904,7 +941,7 @@ def _match_deadlines(
             rem_c_by_due.setdefault(str(cd["due"]), []).append(ci)
     for due, pis in rem_p_by_due.items():
         cis = rem_c_by_due.get(due, [])
-        if len(pis) == 1 and len(cis) == 1:
+        if len(pis) == 1 and len(cis) == 1 and _related_deadlines(prev_d[pis[0]], curr_d[cis[0]]):
             matched.append((pis[0], cis[0]))
             used_p.add(pis[0])
             used_c.add(cis[0])
@@ -917,8 +954,9 @@ def _match_deadlines(
         for pi in rem_p:
             if pi in used_p:
                 continue
-            score = _jaccard(str(prev_d[pi].get("what") or ""), str(curr_d[ci].get("what") or ""))
-            if score >= 0.5 and (best is None or score > best[0]):
+            p_what, c_what = str(prev_d[pi].get("what") or ""), str(curr_d[ci].get("what") or "")
+            score = _jaccard(p_what, c_what)
+            if score >= 0.5 and _same_numbers(p_what, c_what) and (best is None or score > best[0]):
                 best = (score, pi)
         if best is not None:
             matched.append((best[1], ci))
@@ -972,7 +1010,11 @@ def _match_items(
         if ci in used_c:
             continue
         for pi, p in enumerate(prev_items):
-            if pi not in used_p and _quotes_overlap(p, c):
+            if (
+                pi not in used_p
+                and _quotes_overlap(p, c)
+                and _same_numbers(str(p.get("text") or ""), str(c.get("text") or ""))
+            ):
                 used_p.add(pi)
                 used_c.add(ci)
                 break
@@ -985,8 +1027,15 @@ def _match_items(
         for pi, p in enumerate(prev_items):
             if pi in used_p:
                 continue
-            score = _jaccard(str(p.get("text") or ""), str(c.get("text") or ""))
-            if score >= 0.5 and (best is None or score > best[0]):
+            p_text, c_text = str(p.get("text") or ""), str(c.get("text") or "")
+            score = _jaccard(p_text, c_text)
+            if (
+                score >= REWORD_SIMILARITY
+                and _same_numbers(p_text, c_text)
+                # A near-copy from a different source (a new announcement) is a real change.
+                and _source_ids(p) & _source_ids(c)
+                and (best is None or score > best[0])
+            ):
                 best = (score, pi)
         if best is not None:
             used_p.add(best[1])
@@ -1208,7 +1257,86 @@ def diff_extractions(
                     )
                 )
 
-    return events
+    return with_basis(events, str(prev.get("generated") or ""))
+
+
+# ---------- baselines: what each course was last compared against ----------
+
+STATE_FILE = "changes_state.json"
+
+
+def _course_meta(cdir: Path) -> dict[str, Any]:
+    course: dict[str, Any] = read_json(cdir / "course.json", {})
+    return course
+
+
+def _load_state(cdir: Path) -> dict[str, Any]:
+    state: dict[str, Any] = read_json(cdir / STATE_FILE, {})
+    return state
+
+
+def _save_state(cdir: Path, **updates: str) -> None:
+    write_json(cdir / STATE_FILE, {**_load_state(cdir), **updates}, "")
+
+
+def record_raw_changes(
+    cdir: Path, *, moodle_url: str, token: str, detected: str | None = None
+) -> list[ChangeEvent]:
+    """Diff the newest snapshot against the last one already compared, then log the changes.
+
+    The baseline is remembered per course (`changes_state.json`), so `cue fetch`, `cue check` and
+    runs that stopped halfway never skip a change: the next run picks up from the baseline."""
+    curr = latest_snapshot(cdir)
+    if curr is None:
+        return []
+    snaps_dir = cdir / "snapshots"
+    base_name = str(_load_state(cdir).get("raw_baseline") or "")
+    base: Path | None = snaps_dir / base_name if base_name else None
+    if base is None or not base.is_dir():
+        older = sorted(p for p in snaps_dir.glob("*") if p.is_dir() and p.name < curr.name)
+        base = older[-1] if older else None
+    added: list[ChangeEvent] = []
+    if base is not None and base.name != curr.name:
+        events = diff_snapshots(base, curr, cdir, moodle_url=moodle_url, detected=detected)
+        added = append_changes(cdir, _course_meta(cdir), events, token=token)
+    _save_state(cdir, raw_baseline=curr.name)
+    return added
+
+
+def _extraction_by_generated(cdir: Path, generated: str) -> dict[str, Any] | None:
+    for path in sorted((cdir / "extractions").glob("*.json"), reverse=True):
+        data: Any = read_json(path, None)
+        if isinstance(data, dict) and data.get("generated") == generated:
+            return data
+    return None
+
+
+def record_project_changes(
+    cdir: Path,
+    *,
+    token: str,
+    detected: str | None = None,
+    fallback_prev: Mapping[str, Any] | None = None,
+) -> list[ChangeEvent]:
+    """Diff the current extraction.json against the last one already compared, then log it.
+
+    `fallback_prev` is the extraction before this run, used when no baseline was recorded yet.
+    An extraction with errors is never a baseline: the next good one is compared to the last
+    good one, so a failed run in between hides nothing."""
+    curr: Any = read_json(cdir / "extraction.json", None)
+    if not isinstance(curr, dict) or curr.get("errors") or "projects" not in curr:
+        return []
+    generated = str(curr.get("generated") or "")
+    base_gen = str(_load_state(cdir).get("project_baseline") or "")
+    prev = _extraction_by_generated(cdir, base_gen) if base_gen else None
+    if prev is None:
+        prev = dict(fallback_prev) if fallback_prev else None
+    added: list[ChangeEvent] = []
+    if prev is not None and str(prev.get("generated") or "") != generated:
+        events = diff_extractions(prev, curr, detected=detected)
+        added = append_changes(cdir, _course_meta(cdir), events, token=token)
+    _save_state(cdir, project_baseline=generated)
+    return added
 
 
 # ---------- change log persistence & formatting ----------

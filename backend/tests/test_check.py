@@ -289,8 +289,93 @@ def test_failed_file_download_still_records_raw_changes(tmp_path: Path) -> None:
     moodle.unavailable = {"1/brief.pdf"}
 
     report = _run_check(moodle, tmp_path, FakeLLM())
-    assert report.has_errors
     assert any(ev.kind == "announcement_new" for _, ev in report.all_new_events)
+    # One missing file is not a failed course: the course is still extracted, and a full fetch
+    # is not forced every hour.
+    assert report.has_errors  # reported (exit "partial")...
+    assert report.fetch_report is not None
+    assert not report.fetch_report.has_errors  # ...but the course itself counts as fetched
+    assert report.fetch_report.courses[0].file_errors
+    assert [e.course.course_id for e in report.extractions] == [2]
+    log = json.loads((tmp_path / "fetch_log.json").read_text(encoding="utf-8"))
+    assert log[-1]["courses"][0]["errors"] == []
+    assert log[-1]["courses"][0]["file_errors"]
+
+
+def test_postponed_extraction_runs_on_a_later_quiet_check(tmp_path: Path) -> None:
+    moodle = UpdatesMoodle()
+    cdir = _seed(moodle, tmp_path)
+    moodle.updates_by_course[2] = [
+        {"contextlevel": "module", "id": 3, "updates": [{"name": "discussions", "itemids": [505]}]}
+    ]
+    moodle.discussions.append(
+        {
+            "discussion": 505,
+            "subject": "New rule",
+            "message": "<p>Teams of 4 from now on.</p>",
+            "created": ts(2026, 12, 3),
+            "timemodified": ts(2026, 12, 3),
+            "userfullname": "Teacher",
+            "numreplies": 0,
+        }
+    )
+    first = _run_check(moodle, tmp_path, FakeLLM(), max_cost=0.05)
+    assert first.pending_extract == [2]
+    state = json.loads((tmp_path / "check_state.json").read_text(encoding="utf-8"))
+    assert state["pending_extract"] == [2]
+    generated_before = json.loads((cdir / "extraction.json").read_text())["generated"]
+
+    # Nothing new on Moodle an hour later, but the postponed course is extracted now.
+    moodle.updates_by_course[2] = []
+    moodle.calls.clear()
+    llm = FakeLLM()
+    second = _run_check(moodle, tmp_path, llm, now=NOW + timedelta(hours=1))
+    assert llm.calls
+    assert second.pending_extract == []
+    assert json.loads((cdir / "extraction.json").read_text())["generated"] != generated_before
+    state = json.loads((tmp_path / "check_state.json").read_text(encoding="utf-8"))
+    assert state["pending_extract"] == []
+    # The fetch is not repeated for it.
+    assert "core_course_get_contents" not in moodle.calls
+
+
+def test_manual_fetch_logs_changes_so_check_does_not_miss_them(tmp_path: Path) -> None:
+    from cue.changes import load_changes, record_raw_changes
+
+    moodle = UpdatesMoodle()
+    cdir = _seed(moodle, tmp_path)
+    moodle.discussions.append(
+        {
+            "discussion": 506,
+            "subject": "Slides uploaded",
+            "message": "<p>Slides are up.</p>",
+            "created": ts(2026, 12, 3),
+            "timemodified": ts(2026, 12, 3),
+            "userfullname": "Teacher",
+            "numreplies": 0,
+        }
+    )
+    with respx.mock:
+        respx.post(REST).mock(side_effect=moodle.rest)
+        respx.get(url__startswith=f"{BASE}/webservice/pluginfile.php/").mock(
+            side_effect=moodle.file
+        )
+        client = MoodleClient(BASE, TOKEN, delay=0)
+        fetch(
+            client,
+            tmp_path,
+            token=TOKEN,
+            log=lambda _m: None,
+            on_course=lambda r: record_raw_changes(r.dir, moodle_url=BASE, token=TOKEN),
+        )
+    kinds = [e["kind"] for _short, e in load_changes(tmp_path)]
+    assert kinds == ["announcement_new"]
+    assert TOKEN not in (cdir / "changes.json").read_text(encoding="utf-8")
+
+    # A later full check compares against the manual fetch and adds no duplicate.
+    report = _run_check(moodle, tmp_path, FakeLLM(), full=True)
+    assert [e for e in report.raw_events.values()] == []
+    assert len(load_changes(tmp_path)) == 1
 
 
 def test_single_course_poll_fetch_does_not_suppress_daily_full_fetch(tmp_path: Path) -> None:
@@ -338,3 +423,58 @@ def test_check_course_flag_fetches_unfetched_requested_course(tmp_path: Path) ->
     assert report.courses_changed == [9]
     assert report.fetch_report is not None
     assert [c.id for c in report.fetch_report.courses] == [9]
+
+
+def test_courses_from_a_manual_fetch_are_extracted_by_the_next_quiet_check(tmp_path: Path) -> None:
+    from cue.check import mark_pending, pending_extractions
+
+    moodle = UpdatesMoodle()
+    _seed(moodle, tmp_path)
+    mark_pending(tmp_path, [2])  # what `cue fetch` does after fetching course 2
+    mark_pending(tmp_path, [])
+    assert pending_extractions(tmp_path) == [2]
+    report = _run_check(moodle, tmp_path, FakeLLM())
+    assert [e.course.course_id for e in report.extractions] == [2]
+    assert pending_extractions(tmp_path) == []
+    assert "core_course_get_contents" not in moodle.calls
+
+
+def test_bad_api_key_keeps_fetched_courses_queued(tmp_path: Path) -> None:
+    import pytest
+    from test_extract import FatalLLM
+
+    from cue.check import pending_extractions
+    from cue.extract import FatalExtractError
+
+    moodle = UpdatesMoodle()
+    _seed(moodle, tmp_path)
+    moodle.updates_by_course[2] = [
+        {"contextlevel": "module", "id": 3, "updates": [{"name": "discussions", "itemids": [507]}]}
+    ]
+    moodle.discussions.append(
+        {
+            "discussion": 507,
+            "subject": "Brief v2",
+            "message": "<p>New brief uploaded.</p>",
+            "created": ts(2026, 12, 3),
+            "timemodified": ts(2026, 12, 3),
+            "userfullname": "Teacher",
+            "numreplies": 0,
+        }
+    )
+    with pytest.raises(FatalExtractError):
+        _run_check(moodle, tmp_path, FatalLLM())
+    assert pending_extractions(tmp_path) == [2]  # extracted by the next check
+
+
+def test_course_over_budget_on_its_own_is_reported(tmp_path: Path) -> None:
+    from cue.check import mark_pending
+
+    moodle = UpdatesMoodle()
+    cdir = _seed(moodle, tmp_path)
+    (cdir / "files/Projects").mkdir(parents=True, exist_ok=True)
+    (cdir / "extraction.json").unlink()  # forces stage 2 (~$0.15)
+    mark_pending(tmp_path, [2])
+    report = _run_check(moodle, tmp_path, FakeLLM(), max_cost=0.01)
+    assert report.pending_extract == [2]
+    assert any("alone needs" in w and "--course 2" in w for w in report.warnings)

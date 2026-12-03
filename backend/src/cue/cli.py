@@ -10,8 +10,14 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from cue.changes import format_event, load_changes, parse_since
-from cue.check import DEFAULT_MAX_COST, CheckReport, check
+from cue.changes import (
+    format_event,
+    load_changes,
+    parse_since,
+    record_project_changes,
+    record_raw_changes,
+)
+from cue.check import DEFAULT_MAX_COST, CheckReport, check, clear_pending, mark_pending
 from cue.config import ConfigError, load_config, parse_env_file
 from cue.extract import (
     LLM,
@@ -24,8 +30,9 @@ from cue.extract import (
     estimate_cost,
     extract_course,
     log_run,
+    previous_extraction,
 )
-from cue.fetch import FetchReport, fetch
+from cue.fetch import CourseResult, FetchReport, fetch
 from cue.moodle import InvalidTokenError, MoodleClient, MoodleError
 from cue.schedule import ScheduleError, install_schedule, schedule_status, uninstall_schedule
 
@@ -69,6 +76,8 @@ def print_summary(report: FetchReport) -> None:
             print(f"    assignment: {a.get('name')}  ->  due {fmt_time(a.get('duedate'))}")
         for err in c.errors:
             print(f"    error: {err}")
+        for err in c.file_errors:
+            print(f"    file failed: {err}")
     print(
         f"\nFiles total: {total['downloaded']} new, {total['updated']} updated, "
         f"{total['skipped']} unchanged, {total['failed']} failed "
@@ -90,14 +99,30 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         print(f"Config error: {exc}", file=sys.stderr)
         return EXIT_FATAL
     client = MoodleClient(config.moodle_url, config.moodle_token, delay=args.delay)
+    data_dir = Path(args.data_dir) if args.data_dir else config.data_dir
+    changed: dict[str, int] = {}
+
+    def log_changes(result: CourseResult) -> None:
+        if not result.snapshot or result.errors:
+            return  # the course failed: nothing new to compare or extract
+        # The next `cue check` extracts it even if Moodle reports nothing new by then.
+        mark_pending(data_dir, [result.id])
+        # Every fetch logs what changed, so a later `cue check` never compares past it.
+        events = record_raw_changes(
+            result.dir, moodle_url=client.base_url, token=config.moodle_token
+        )
+        if events:
+            changed[result.shortname] = len(events)
+
     try:
         report = fetch(
             client,
-            Path(args.data_dir) if args.data_dir else config.data_dir,
+            data_dir,
             token=config.moodle_token,
             since_days=args.since_days,
             include_all=args.all,
             course_ids=args.course or (),
+            on_course=log_changes,
         )
     except InvalidTokenError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -111,7 +136,10 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     finally:
         client.close()
     print_summary(report)
-    return EXIT_PARTIAL if report.has_errors else EXIT_OK
+    for shortname, count in changed.items():
+        print(f"{shortname}: {count} change(s) logged (see `cue changes`)")
+    file_failed = any(c.file_errors for c in report.courses)
+    return EXIT_PARTIAL if report.has_errors or file_failed else EXIT_OK
 
 
 def _ref(ref: dict[str, Any]) -> str:
@@ -186,7 +214,8 @@ def cmd_extract(args: argparse.Namespace) -> int:
     try:
         for cdir in dirs:
             print(f"{cdir.name}: extracting...", flush=True)
-            extract_course(
+            before = None if args.dry_run else previous_extraction(cdir)
+            ext = extract_course(
                 cdir,
                 llm,
                 moodle_url=config.moodle_url,
@@ -195,6 +224,12 @@ def cmd_extract(args: argparse.Namespace) -> int:
                 progress=lambda msg: print(msg, flush=True),
                 track=exts,
             )
+            if not args.dry_run and not ext.errors:
+                # Log project changes here too, or the next `cue check` compares past them.
+                events = record_project_changes(cdir, token="", fallback_prev=before)
+                clear_pending(data_dir, [ext.course.course_id])
+                if events:
+                    print(f"{cdir.name}: {len(events)} project change(s) logged", flush=True)
     except FatalExtractError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         if llm is not None:
@@ -272,6 +307,8 @@ def print_check_summary(report: CheckReport) -> None:
         for c in report.fetch_report.courses:
             for err in c.errors:
                 print(f"  error [{c.shortname}]: {err}")
+            for err in c.file_errors:
+                print(f"  file failed [{c.shortname}]: {err}")
     for ext in report.extractions:
         for err in ext.errors:
             print(f"  error [{ext.course.shortname}]: {err}")
