@@ -4,6 +4,7 @@ import { type Section, sections } from './feed'
 import { Account, BellButton, CalendarIcon, Context, Download, Incomplete, Logo, NewMark, Nothing, NotReady, Row, Stale, ThemeButton, Title, When } from './parts'
 import { useText } from './text'
 import { exact, formatWall } from './time'
+import { CheckedAt, Freshness, WeekChanges } from './changes'
 
 /** Three parts, and the next thing in each. Nothing else to look at. */
 export function Home() {
@@ -32,6 +33,7 @@ export function Home() {
         </div>
       </header>
       <Stale className="px-(--gutter) pt-4" />
+      <Freshness className="px-(--gutter) pt-4" />
       {feed ? (
         sections.map((s) => <Band key={s} section={s} />)
       ) : (
@@ -80,6 +82,7 @@ function Band({ section }: { section: Section }) {
       ) : (
         <Nothing section={section} />
       )}
+      {section === 'projects' && <WeekChanges />}
       <Incomplete section={section} />
     </section>
   )
@@ -92,7 +95,7 @@ function Footer() {
     <footer
       className="flex flex-wrap items-center gap-x-8 gap-y-3 px-(--gutter) pb-5 text-[0.9375rem] text-soft"
     >
-      {feed?.readAt && <p>{t.readAt(exact({ ms: feed.readAt, hasTime: true }, t.locale))}</p>}
+      {feed?.freshness?.checkedAt ? <CheckedAt /> : feed?.readAt && <p>{t.readAt(exact({ ms: feed.readAt, hasTime: true }, t.locale))}</p>}
       <button type="button" className="link sm:ml-auto" onClick={toggleLang}>
         {t.otherLanguage}
       </button>

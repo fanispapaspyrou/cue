@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -21,7 +21,7 @@ from typing import Any, Literal, Protocol, TypeVar
 from anthropic.types.beta import BetaOutputConfigParam
 from pydantic import BaseModel, ValidationError
 
-from cue.fetch import read_json, unique_stamp, utc_stamp, write_json
+from cue.fetch import read_json, skipped_courses, unique_stamp, utc_stamp, write_json
 from cue.sources import ATHENS, CourseSources, Source, academic_year, collect
 
 SCREEN_MODEL = "claude-haiku-5-5"
@@ -605,6 +605,114 @@ def previous_project_titles(cdir: Path) -> list[str]:
     return [str(p["title"]) for p in prev.get("projects", []) if p.get("title")]
 
 
+# ---------- stable project ids ----------
+
+RENAME_SCORE = 0.5  # title-word overlap + half the cited-source overlap: above this, same work
+PROJECT_FIELDS = ("deadlines", "deliverables", "instructions", "rules", "grading")
+
+
+def project_id(course_id: int, title: str) -> str:
+    """The id a project gets when it first appears: its course and its first title."""
+    return hashlib.sha256(f"{course_id}|{normalise(title)}".encode()).hexdigest()[:12]
+
+
+def _title_words(text: str) -> set[str]:
+    toks = (normalise(t) for t in re.split(r"\W+", text))
+    return {t for t in toks if len(t) >= 2 or t.isdigit()}
+
+
+_ROMAN = {"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"}
+
+
+def _markers(text: str) -> set[str]:
+    """What tells numbered parts apart: "Part A" vs "Part B", "Εργασία 1" vs "Εργασία 2"."""
+    toks = (normalise(t) for t in re.split(r"\W+", text))
+    return {t for t in toks if t and (t.isdigit() or len(t) == 1 or t in _ROMAN)}
+
+
+def _overlap(a: set[str], b: set[str]) -> float:
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def _cited(project: Mapping[str, Any]) -> set[str]:
+    return {
+        str(ref.get("source_id"))
+        for field in PROJECT_FIELDS
+        for item in project.get(field) or []
+        for ref in item.get("sources") or []
+        if ref.get("source_id")
+    }
+
+
+def match_projects(
+    prev: Sequence[Mapping[str, Any]], curr: Sequence[Mapping[str, Any]]
+) -> dict[int, int]:
+    """Which current project is which previous one (current index -> previous index).
+
+    Same title (normalised) first. Then a renamed project: same kind, and its title words and
+    cited sources overlap enough. Each previous project is used at most once."""
+    pairs: dict[int, int] = {}
+    free_prev = set(range(len(prev)))
+    for ci, c in enumerate(curr):
+        key = normalise(str(c.get("title") or ""))
+        for pi in sorted(free_prev):
+            if key and normalise(str(prev[pi].get("title") or "")) == key:
+                pairs[ci] = pi
+                free_prev.discard(pi)
+                break
+    scored: list[tuple[float, int, int]] = []
+    for ci, c in enumerate(curr):
+        if ci in pairs:
+            continue
+        for pi in free_prev:
+            p = prev[pi]
+            if p.get("kind") != c.get("kind"):
+                continue
+            # Another numbered part is other work, however much else the two share.
+            if _markers(str(p.get("title") or "")) != _markers(str(c.get("title") or "")):
+                continue
+            score = _overlap(
+                _title_words(str(p.get("title") or "")), _title_words(str(c.get("title") or ""))
+            ) + 0.5 * _overlap(_cited(p), _cited(c))
+            if score >= RENAME_SCORE:
+                scored.append((score, ci, pi))
+    for _score, ci, pi in sorted(scored, key=lambda x: (-x[0], x[1], x[2])):
+        if ci not in pairs and pi in free_prev:
+            pairs[ci] = pi
+            free_prev.discard(pi)
+    return pairs
+
+
+def assign_project_ids(
+    projects: Sequence[Mapping[str, Any]],
+    course_id: int,
+    previous: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Give every project an `id` that survives rewording and renaming: a project that matches
+    one in the previous extraction keeps that one's id; new work gets a fresh one."""
+    prev: list[Mapping[str, Any]] = list((previous or {}).get("projects") or [])
+    pairs = match_projects(prev, projects)
+    ids: dict[int, str] = {}
+    used: set[str] = set()
+
+    def unique(pid: str) -> str:
+        while pid in used:
+            pid = hashlib.sha256(f"{pid}+".encode()).hexdigest()[:12]
+        used.add(pid)
+        return pid
+
+    for ci, pi in sorted(pairs.items()):  # kept ids first, so new work never takes one
+        old = prev[pi]
+        ids[ci] = unique(str(old.get("id") or project_id(course_id, str(old.get("title") or ""))))
+    for ci, c in enumerate(projects):
+        if ci not in ids:
+            ids[ci] = unique(project_id(course_id, str(c.get("title") or "")))
+    return [
+        {"id": ids[ci], **{k: v for k, v in c.items() if k != "id"}}
+        for ci, c in enumerate(projects)
+    ]
+
+
 def estimate_cost(exts: Sequence[CourseExtraction]) -> float:
     """Estimated USD cost for a set of dry-run CourseExtractions."""
     cost = 0.0
@@ -749,6 +857,8 @@ def _stamp_from_iso(iso: str, fallback: datetime) -> str:
 
 def write_extraction(cdir: Path, ext: CourseExtraction, now: datetime) -> None:
     cs = ext.course
+    if ext.projects:
+        ext.projects = assign_project_ids(ext.projects, cs.course_id, previous_extraction(cdir))
     sources = []
     for r in sorted(ext.results, key=lambda r: r.source.id):
         s = r.source
@@ -807,8 +917,9 @@ def course_dirs(data_dir: Path, course_ids: tuple[int, ...] = ()) -> list[Path]:
     dirs = sorted(p for p in root.iterdir() if p.is_dir() and (p / "course.json").is_file())
     if course_ids:
         wanted = {str(i) for i in course_ids}
-        dirs = [p for p in dirs if p.name.split("-", 1)[0] in wanted]
-    return dirs
+        return [p for p in dirs if p.name.split("-", 1)[0] in wanted]
+    skipped = {str(i) for i in skipped_courses(data_dir)}
+    return [p for p in dirs if p.name.split("-", 1)[0] not in skipped]
 
 
 def log_run(data_dir: Path, started: str, exts: list[CourseExtraction]) -> None:

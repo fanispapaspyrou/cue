@@ -48,3 +48,13 @@ export function exact(m: Moment, locale: string): string {
   const day = formatWall(m.ms, locale, { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')
   return m.hasTime ? `${day}, ${formatWall(m.ms, locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}` : day
 }
+
+/** "12 minutes ago", "3 hours ago", "yesterday": how long ago a real moment (ms) was. */
+export function ago(ms: number, date: Date, locale: string): string {
+  const minutes = Math.round((date.getTime() - ms) / 60_000)
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  if (minutes < 60) return format.format(-Math.max(minutes, 0), 'minute')
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return format.format(-hours, 'hour')
+  return format.format(-Math.round(hours / 24), 'day')
+}

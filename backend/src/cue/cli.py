@@ -1,4 +1,4 @@
-"""Command line entry point: fetch, extract, check, changes, schedule."""
+"""Command line entry point: fetch, extract, check, changes, schedule, skip, serve."""
 
 from __future__ import annotations
 
@@ -17,7 +17,14 @@ from cue.changes import (
     record_project_changes,
     record_raw_changes,
 )
-from cue.check import DEFAULT_MAX_COST, CheckReport, check, clear_pending, mark_pending
+from cue.check import (
+    DEFAULT_MAX_COST,
+    CheckReport,
+    check,
+    clear_pending,
+    mark_pending,
+    record_check_result,
+)
 from cue.config import ConfigError, load_config, parse_env_file
 from cue.extract import (
     LLM,
@@ -32,7 +39,7 @@ from cue.extract import (
     log_run,
     previous_extraction,
 )
-from cue.fetch import CourseResult, FetchReport, fetch
+from cue.fetch import CourseResult, FetchReport, fetch, set_skipped, skipped_courses
 from cue.moodle import InvalidTokenError, MoodleClient, MoodleError
 from cue.schedule import ScheduleError, install_schedule, schedule_status, uninstall_schedule
 
@@ -322,6 +329,13 @@ def cmd_check(args: argparse.Namespace) -> int:
         return EXIT_FATAL
     data_dir = Path(args.data_dir) if args.data_dir else config.data_dir
     client = MoodleClient(config.moodle_url, config.moodle_token, delay=args.delay)
+    started = datetime.now(UTC).isoformat(timespec="seconds")
+
+    def failed(message: str) -> int:
+        print(f"Error: {message}", file=sys.stderr)
+        record_check_result(data_dir, at=started, result="failed", error=message)
+        return EXIT_FATAL
+
     try:
         report = check(
             client,
@@ -338,20 +352,18 @@ def cmd_check(args: argparse.Namespace) -> int:
             log=lambda msg: print(msg, flush=True),
         )
     except InvalidTokenError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return EXIT_FATAL
+        return failed(client.redact(str(exc)))
     except MoodleError as exc:
-        print(f"Error: {client.redact(str(exc))}", file=sys.stderr)
-        return EXIT_FATAL
+        return failed(client.redact(str(exc)))
     except FatalExtractError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return EXIT_FATAL
+        return failed(client.redact(str(exc)))
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return EXIT_FATAL
     finally:
         client.close()
     print_check_summary(report)
+    record_check_result(data_dir, at=started, result="partial" if report.has_errors else "ok")
     return EXIT_PARTIAL if report.has_errors else EXIT_OK
 
 
@@ -424,6 +436,36 @@ def cmd_schedule_status(_args: argparse.Namespace) -> int:
             print(f"  every: {st.interval_minutes} minutes")
         if st.log_path is not None:
             print(f"  logs:  {st.log_path}")
+    return EXIT_OK
+
+
+def cmd_skip(args: argparse.Namespace) -> int:
+    data_dir = _resolve_data_dir(args.data_dir, args.env_file)
+    ids = (
+        set_skipped(data_dir, args.course, skip=not args.undo)
+        if args.course
+        else skipped_courses(data_dir)
+    )
+    names = {
+        int(d.name.split("-", 1)[0]): d.name
+        for d in (data_dir / "courses").glob("*-*")
+        if d.name.split("-", 1)[0].isdigit()
+    }
+    if not ids:
+        print("No skipped courses.")
+    for cid in sorted(ids):
+        print(f"skipped: {names.get(cid, cid)}")
+    return EXIT_OK
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn  # only `cue serve` needs the web server
+
+    from cue.serve import create_app
+
+    data_dir = _resolve_data_dir(args.data_dir, args.env_file)
+    print(f"cue serve: http://127.0.0.1:{args.port}/api/courses (reading {data_dir})")
+    uvicorn.run(create_app(data_dir), host="127.0.0.1", port=args.port, log_level="warning")
     return EXIT_OK
 
 
@@ -511,6 +553,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     ss = sc_sub.add_parser("status", help="Show whether the launchd agent is installed and loaded")
     ss.set_defaults(func=cmd_schedule_status)
+
+    sk = sub.add_parser("skip", help="Drop courses from fetch, extract, check and the UI")
+    sk.add_argument("course", type=int, nargs="*", help="course ids (none: list skipped ones)")
+    sk.add_argument("--undo", action="store_true", help="bring these courses back")
+    sk.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
+    sk.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
+    sk.set_defaults(func=cmd_skip)
+
+    sv = sub.add_parser("serve", help="Serve data/ as read-only JSON for the UI (127.0.0.1 only)")
+    sv.add_argument("--port", type=int, default=8765, help="port (default 8765)")
+    sv.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
+    sv.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
+    sv.set_defaults(func=cmd_serve)
 
     return parser
 

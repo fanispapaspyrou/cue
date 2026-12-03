@@ -14,8 +14,17 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
     { name: 'phone', use: { ...devices['Pixel 7'] } },
   ],
-  webServer: {
-    command: 'npm run build && npm run preview -- --port 4179 --strictPort',
-    url: 'http://localhost:4179',
-  },
+  // Writes the data folder that `cue serve` below reads (it reads files on every request).
+  globalSetup: './e2e/serve-data.ts',
+  webServer: [
+    {
+      command: 'uv run --project ../backend cue serve --port 4180 --data-dir e2e/.data',
+      url: 'http://127.0.0.1:4180/api/status',
+    },
+    {
+      command: 'npm run build && npm run preview -- --port 4179 --strictPort',
+      url: 'http://localhost:4179',
+      env: { CUE_API: 'http://127.0.0.1:4180' },
+    },
+  ],
 })

@@ -1,5 +1,6 @@
 import { createContext, use } from 'react'
 import type { Feed, Item } from './feed'
+import type { ChangeEvent } from './types'
 
 export interface AppState {
   /** null while loading. */
@@ -10,7 +11,10 @@ export interface AppState {
   retry: () => void
   /** Now, on the Athens clock (see time.ts). */
   now: number
+  /** The real time now, for "12 minutes ago". */
+  date: Date
   isNew: (item: Item) => boolean
+  isNewChange: (change: ChangeEvent) => boolean
   markOpened: (id: string) => void
   toggleLang: () => void
 }

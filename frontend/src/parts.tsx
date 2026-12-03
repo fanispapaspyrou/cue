@@ -1,3 +1,4 @@
+import { Freshness } from './changes'
 import type { ReactNode } from 'react'
 import { Link, NavLink, useLocation, useViewTransitionState } from 'react-router'
 import { useApp } from './state'
@@ -160,6 +161,7 @@ export function Page({ title, children }: { title: string; children: ReactNode }
       </nav>
       <main tabIndex={-1} className="flex-1 overflow-x-clip px-(--gutter) pt-10 pb-20 outline-none sm:pt-16">
         <Stale className="mb-6" />
+        <Freshness className="mb-6" />
         {children}
       </main>
     </div>

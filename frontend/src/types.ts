@@ -33,6 +33,8 @@ export type ProjectKind =
   | 'other'
 
 export interface Project {
+  /** Stable across re-runs, renames included (Phase 4). Missing only in data from before. */
+  id?: string
   title: string
   kind: ProjectKind
   summary: string
@@ -50,6 +52,29 @@ export interface Course {
   errors: string[]
   open_questions: string[]
   projects: Project[]
+}
+
+/** One line of a course's change log (`GET /api/changes`, see ../README.md). */
+export interface ChangeEvent {
+  id: string
+  /** ISO time with an offset. */
+  detected: string
+  category: 'project' | 'raw'
+  kind: string
+  title: string
+  summary: string
+  source: { source_id: string; title: string; url: string }
+  before: unknown
+  after: unknown
+  course: { id: number; shortname: string }
+  project_id?: string
+}
+
+/** How fresh the data is (`GET /api/status`). Times are ISO with an offset, null when never. */
+export interface Status {
+  last_check: string | null
+  last_attempt: string | null
+  last_result: 'ok' | 'partial' | 'failed' | null
 }
 
 /** Proposed shapes: no backend produces these yet. */

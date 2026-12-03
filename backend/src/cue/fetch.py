@@ -170,23 +170,44 @@ def course_dir(data_dir: Path, course_id: int, shortname: str) -> Path:
     return root / f"{course_id}-{sanitize(shortname, fallback='course')}"
 
 
+SKIP_FILE = "skipped_courses.json"
+
+
+def skipped_courses(data_dir: Path) -> set[int]:
+    """Course ids the user dropped with `cue skip`: never fetched, extracted or shown again
+    unless named with --course."""
+    data: Any = read_json(data_dir / SKIP_FILE, [])
+    return {int(x) for x in data if isinstance(x, int)} if isinstance(data, list) else set()
+
+
+def set_skipped(data_dir: Path, course_ids: Iterable[int], *, skip: bool) -> set[int]:
+    ids = skipped_courses(data_dir)
+    ids = ids | set(course_ids) if skip else ids - set(course_ids)
+    write_json(data_dir / SKIP_FILE, sorted(ids), "")
+    return ids
+
+
 def select_courses(
     courses: list[dict[str, Any]],
     *,
     since_days: int,
     include_all: bool,
     course_ids: Iterable[int] = (),
+    skip: Iterable[int] = (),
     now: float | None = None,
 ) -> list[dict[str, Any]]:
     """DMST reuses course shells across years, so start/end dates are meaningless.
-    'Active' means the user opened the course recently."""
+    'Active' means the user opened the course recently. Skipped courses are left out unless
+    asked for by id."""
     wanted = set(course_ids)
     if wanted:
         return [c for c in courses if c["id"] in wanted]
+    skipped = set(skip)
+    kept = [c for c in courses if c["id"] not in skipped]
     if include_all:
-        return list(courses)
+        return kept
     cutoff = (now or time.time()) - since_days * 86400
-    return [c for c in courses if (c.get("lastaccess") or 0) >= cutoff]
+    return [c for c in kept if (c.get("lastaccess") or 0) >= cutoff]
 
 
 # ---------- file references ----------
@@ -430,7 +451,11 @@ def fetch(
     all_courses = client.call("core_enrol_get_users_courses", userid=site["userid"])
     report.courses_total = len(all_courses)
     courses = select_courses(
-        all_courses, since_days=since_days, include_all=include_all, course_ids=course_ids
+        all_courses,
+        since_days=since_days,
+        include_all=include_all,
+        course_ids=course_ids,
+        skip=skipped_courses(data_dir),
     )
     log(f"{len(all_courses)} enrolled courses, fetching {len(courses)}.")
     ids = [c["id"] for c in courses]

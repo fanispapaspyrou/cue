@@ -1,6 +1,6 @@
 import type { Text } from './text'
 import { athensWall, DAY, daysUntil, exact, formatWall, type Moment, parseWall } from './time'
-import type { AthensEvent, Course, Deadline, Group, Hackathon, Project } from './types'
+import type { AthensEvent, ChangeEvent, Course, Deadline, Group, Hackathon, Project, Status } from './types'
 
 export const sections = ['projects', 'events', 'hackathons'] as const
 export type Section = (typeof sections)[number]
@@ -27,6 +27,9 @@ export type Item = Detail & {
   over: boolean
   /** Unix seconds when it came out, 0 when unknown. */
   announced: number
+  /** Ids this item had before (a project before the backend gave it one), so its team and "seen"
+   *  state are not lost. */
+  aliases: string[]
 }
 
 export interface Feed {
@@ -39,6 +42,32 @@ export interface Feed {
   problems: Data['problems']
   /** When the oldest of the real courses was last read (Athens clock), null when unknown. */
   readAt: number | null
+  /** The change log, newest first. */
+  changes: ChangeEvent[]
+  /** How fresh the data is, null when the backend does not say. */
+  freshness: Freshness | null
+}
+
+export interface Freshness {
+  /** When `cue check` last looked at Moodle, in real ms; null when it never did. */
+  checkedAt: number | null
+  /** No check for longer than OLD_AFTER: the hourly check stopped running. */
+  old: boolean
+  /** The last check failed, and none worked since. When it failed, in real ms. */
+  failedAt: number | null
+}
+
+/** `cue check` runs hourly: two hours without one means it stopped. */
+export const OLD_AFTER = 2 * 60 * 60_000
+
+export function freshness(status: Status | null, date: Date): Freshness | null {
+  if (!status) return null
+  const ms = (iso: string | null) => (iso ? Date.parse(iso) : null)
+  const checkedAt = ms(status.last_check)
+  const attempt = ms(status.last_attempt)
+  // `last_result` is always the newest run's: a check can fail after it already wrote `last_check`.
+  const failedAt = status.last_result === 'failed' ? (attempt ?? checkedAt ?? 0) : null
+  return { checkedAt, old: checkedAt === null || date.getTime() - checkedAt > OLD_AFTER, failedAt }
 }
 
 const unproven = (d: Deadline) => d.sources.length === 0 || d.sources.some((s) => !s.verified)
@@ -58,6 +87,7 @@ const hash = (s: string) => {
 }
 
 export function projectItem(project: Project, course: Course, now: number): Item {
+  const legacy = `${course.course.id}-${hash(project.title)}`
   const dated = project.deadlines
     .map((d) => {
       const at = parseWall(d.due)
@@ -78,8 +108,9 @@ export function projectItem(project: Project, course: Course, now: number): Item
     section: 'projects',
     project,
     course,
-    // Projects have no id in the data. The title is the only thing that stays put between runs.
-    id: `${course.course.id}-${hash(project.title)}`,
+    // The backend's id survives rewording and renaming. Data from before it had ids: the title.
+    id: project.id || legacy,
+    aliases: project.id && project.id !== legacy ? [legacy] : [],
     title: project.title,
     context: course.course.fullname,
     next: shown?.at ?? null,
@@ -105,6 +136,7 @@ export function eventItem(event: AthensEvent, now: number): Item {
     section: 'events',
     event,
     id: event.id,
+    aliases: [],
     title: event.title,
     context: event.place,
     next: on ? end : starts,
@@ -126,6 +158,7 @@ export function hackathonItem(hackathon: Hackathon, now: number): Item {
     section: 'hackathons',
     hackathon,
     id: hackathon.id,
+    aliases: [],
     title: hackathon.title,
     context: hackathon.place,
     next: canApply ? apply : on ? ends : starts,
@@ -157,11 +190,14 @@ export interface Data {
   events: AthensEvent[]
   hackathons: Hackathon[]
   groups: Group[]
+  /** The last 30 days of the change log. Missing in a copy saved before there was one. */
+  changes?: ChangeEvent[]
+  status?: Status | null
   /** Lists that failed to load, or had entries that could not be read. */
-  problems: ('events' | 'hackathons' | 'groups')[]
+  problems: ('events' | 'hackathons' | 'groups' | 'changes')[]
 }
 
-export function buildFeed({ courses, events, hackathons, groups, problems }: Data, date: Date): Feed {
+export function buildFeed({ courses, events, hackathons, groups, changes = [], status = null, problems }: Data, date: Date): Feed {
   const now = athensWall(date)
   const seen = new Set<string>()
   const projects = (courses ?? []).flatMap((c) =>
@@ -183,12 +219,32 @@ export function buildFeed({ courses, events, hackathons, groups, problems }: Dat
     groups,
     problems,
     readAt: courses && oldestRead(courses),
+    changes: changes.toSorted((a, b) => Date.parse(b.detected) - Date.parse(a.detected)),
+    freshness: freshness(status, date),
   }
+}
+
+const WEEK = 7 * DAY
+
+/** Changes found in the last week: project changes first, each group newest first. */
+export function thisWeek(changes: ChangeEvent[], date: Date): ChangeEvent[] {
+  const recent = changes.filter((c) => date.getTime() - Date.parse(c.detected) < WEEK)
+  return [...recent.filter((c) => c.category === 'project'), ...recent.filter((c) => c.category !== 'project')]
+}
+
+/** A change is new for a week after it was found, until the student has seen it. */
+export function isNewChange(change: ChangeEvent, opened: string[], date: Date): boolean {
+  return date.getTime() - Date.parse(change.detected) < WEEK && !opened.includes(change.id)
+}
+
+/** Where a change belongs: its project's page when that project is still listed. */
+export function projectOf(change: ChangeEvent, items: Item[]): Item | undefined {
+  return change.project_id ? items.find((i) => i.section === 'projects' && i.id === change.project_id) : undefined
 }
 
 export function isNew(item: Item, opened: string[], date: Date): boolean {
   const age = date.getTime() / 1000 - item.announced
-  return !item.over && age < (7 * DAY) / 1000 && !opened.includes(item.id)
+  return !item.over && age < (7 * DAY) / 1000 && ![item.id, ...item.aliases].some((id) => opened.includes(id))
 }
 
 /** The big words: how far away something is, in the form that is quickest to read. */

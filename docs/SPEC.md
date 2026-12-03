@@ -168,7 +168,7 @@ How we'll verify:
    first scheduled run writes a log in `data/logs/`, and `cue schedule uninstall` removes it.
 5. `scripts/check.sh` passes.
 
-## Phase 4 scope (planned 2026-12-03): the web app runs on real backend data
+## Phase 4 scope (built 2026-12-03): the web app runs on real backend data
 Goal: on your own Mac, `cue serve` plus the UI show every project, deadline and change from
 Moodle, kept up to date by the hourly `cue check`, with nothing made up and nothing hosted
 publicly. One user (you); the site is local only. Multi-user and hosting stay in Phase 5.
@@ -201,16 +201,41 @@ In scope:
    the last check failed or is more than 2 hours old.
 5. **Running it daily.** `cue schedule install --every 60` (done in Phase 3) keeps data fresh; one
    documented command starts `cue serve` and the UI. Optional: a launchd agent for `cue serve`.
-6. **Housekeeping from Phase 3.** Extract MathI and Math2 (new files); run the Phase 3
+6. **Housekeeping from Phase 3.** Extract MathI (new files); run the Phase 3
    acceptance steps not yet done live (schedule install, replay on a copy of `data/`).
 
-Out of scope for Phase 4: hosting it anywhere public, real sign-in and shared teams (Phase 5);
+Out of scope for Phase 4: hosting real course data anywhere public (the Vercel deploy below has none), real sign-in and shared teams (Phase 5);
 a source for events and hackathons (decide separately: who curates them, from where);
 web push when the app is closed; e-class.
 
-Decisions for you before building:
-- Add `fastapi` and `uvicorn` to the backend (the only new dependencies; no new external service).
-- Whether events and hackathons stay hand-written files for now (proposed) or need a source.
+Decisions (2026-12-03):
+- `fastapi` and `uvicorn` added to the backend (the only new dependencies; no new external service).
+- Events and hackathons stay hand-written files (`data/events.json`, `data/hackathons.json`) for now.
+- Math2 (course 60) is dropped: 5 courses remain (MathI, ManIntro, MarkIntro, InfIntro, Acc).
+  `cue skip ID` keeps a course out of fetch, extract, check and `cue serve` (`data/skipped_courses.json`;
+  `--undo` brings it back; naming it with `--course` still works). Its folder stays on disk.
+- Vercel (2026-12-03): the repo deploys as one Vercel project with two services (`vercel.json`):
+  `frontend` (Vite, static) on `/`, `backend` (FastAPI, `backend/main.py` -> `cue.serve.vercel_app`)
+  on `/api/*`. No course data reaches Vercel (`data/` is git-ignored and in `.vercelignore`), so the
+  hosted API answers as a fresh install (`/api/courses` 404, empty change log) and the hosted UI shows
+  no projects. It needs no environment variables; MOODLE_TOKEN and ANTHROPIC_API_KEY must never be
+  set there. The daily setup stays local (`scripts/dev.sh`). Real data on Vercel waits for Phase 5
+  (sign-in, storage, a scheduled fetch), and must never mean uploading `data/`.
+
+What was built:
+- `cue serve [--port 8765]`: the four endpoints above on 127.0.0.1, reading files on every request.
+  `/api/status` also carries `last_attempt` and `last_result` (`ok`/`partial`/`failed`), which
+  `cue check` now writes, so a failed check shows even though `last_check` does not move.
+- Project ids: 12 hex characters of sha256(course id | normalised first title). A project matches
+  the previous run by normalised title, else (renamed) by same kind plus title-word overlap and
+  half the cited-source overlap >= 0.5; matched projects keep the old id, new work never takes one.
+  `cue serve` gives older `extraction.json` files the same ids on the fly, and older project events
+  their `project_id` by title.
+- UI: "What changed" on a project page (seen once opened), "Changed this week" under the projects on
+  home (up to 3, project changes first) with a link to a new `/changes` page (project changes, then
+  Moodle's own per course; seen once listed). The footer says "Moodle checked N minutes ago"; a
+  warning appears when the last check failed or is older than 2 hours.
+- `scripts/dev.sh` starts `cue serve` and the UI together.
 
 How we'll verify:
 - pytest with FastAPI's TestClient on a made-up data folder: each endpoint's shape, 404s, a
@@ -294,6 +319,8 @@ data/
 - DMST Moodle (edu.dmst.aueb.gr, Moodle 4.5) web services, mobile token. No CLI or MCP needed:
   the fetch command is the tool.
 - Anthropic API (Claude; `anthropic` SDK), GitHub (gh CLI). Phase 4 adds no external service.
+- Vercel hosting (vercel.json services; Vercel CLI `vercel` via `npx vercel`, not installed). Hosts
+  the UI and an API with no data until Phase 5.
 
 ## Risks
 - Token is a full mobile-app token for a personal account: leaking it exposes the account.
@@ -305,7 +332,7 @@ data/
   `section/filename`, sanitized, and a module-id suffix is added on collision.
 
 ## Milestones
-1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web app on real backend data (planned). 5. Multi-user + e-class.
+1. Phase 1 fetch (done). 2. Extraction (done 2026-12-03). 3. Change detection (done 2026-12-03). 4. Web app on real backend data (built 2026-12-03; live acceptance steps 3-4 below still open). 5. Multi-user + e-class.
 
 ## Acceptance test (Phase 1)
 1. With a valid `.env`, run `uv run cue fetch`.

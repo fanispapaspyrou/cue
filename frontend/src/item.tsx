@@ -7,6 +7,7 @@ import { NotReady, Page, Row, Title, When } from './parts'
 import { type Text, useText } from './text'
 import { exact, parseWall } from './time'
 import { Together } from './together'
+import { ProjectChanges } from './changes'
 import type { Course, Project, Source } from './types'
 
 export function ItemPage({ section }: { section: Section }) {
@@ -46,10 +47,11 @@ function Body({ item }: { item: Item }) {
         <p className="mt-2 text-soft">{item.context}</p>
         <p className="mt-6 text-xl leading-relaxed">{summary}</p>
         {canTeamUp && (
-          <Together itemId={item.id} event={item.section === 'events'} />
+          <Together itemId={item.id} aliases={item.aliases} event={item.section === 'events'} />
         )}
       </Row>
       <div className="mt-14 space-y-12">
+        {item.section === 'projects' && <ProjectChanges item={item} />}
         {item.section === 'projects' ? <ProjectFacts project={item.project} course={item.course} /> : <Facts item={item} />}
       </div>
     </>

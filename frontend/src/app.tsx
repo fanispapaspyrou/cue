@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createBrowserRouter, Outlet, ScrollRestoration, useLocation } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
-import { announcement, buildFeed, type Data, type Feed, isNew } from './feed'
+import { announcement, buildFeed, type Data, type Feed, isNew, isNewChange } from './feed'
+import { ChangesPage } from './changes'
 import { AccountPage } from './account'
 import { CalendarPage } from './calendar-page'
 import { Home } from './home'
@@ -122,7 +123,9 @@ export function App() {
       savedAt,
       retry: () => void load(),
       now,
+      date,
       isNew: (item) => isNew(item, opened, date),
+      isNewChange: (change) => isNewChange(change, opened, date),
       markOpened,
       toggleLang: () => setLang((l) => (l === 'el' ? 'en' : 'el')),
     }),
@@ -167,6 +170,7 @@ const router = createBrowserRouter([
       { path: '/hackathons', element: <SectionPage section="hackathons" /> },
       { path: '/hackathons/:id', element: <ItemPage section="hackathons" /> },
       { path: '/calendar', element: <CalendarPage /> },
+      { path: '/changes', element: <ChangesPage /> },
       { path: '/account', element: <AccountPage /> },
       { path: '/login', element: <Login /> },
       { path: '/', element: <Start /> },
