@@ -32,8 +32,19 @@ export type Item = Detail & {
   aliases: string[]
 }
 
+export interface CourseSummary {
+  id: number
+  shortname: string
+  fullname: string
+  activeProjects: number
+  totalProjects: number
+  incomplete: boolean
+}
+
 export interface Feed {
   items: Item[]
+  /** Every course returned by the backend, active-project courses first. */
+  courses: CourseSummary[]
   /** Courses the backend could not read completely. */
   incomplete: string[]
   /** False when there is no course data at all, so nothing can be said about what is due. */
@@ -84,6 +95,25 @@ const hash = (s: string) => {
   let h = 5381
   for (const c of s) h = (h * 33 + c.codePointAt(0)!) >>> 0
   return h.toString(36)
+}
+
+/** Moodle DMST courses often pack Greek + English into one fullname ("ΛογιστικήAccounting").
+ *  When both halves are clearly present, pick the active language so chips and rows stay crisp. */
+export function courseName(fullname: string, locale: string): string {
+  const text = fullname.trim()
+  // Glued Greek+English ("ΛογιστικήAccounting").
+  const glued = text.match(/^(\p{Script=Greek}[\p{Script=Greek}\s\d]*\p{Script=Greek})([A-Z][a-z][A-Za-z\d\s&/-]{3,})$/u)
+  if (glued) return locale.startsWith('el') ? glued[1]!.trim() : glued[2]!.trim()
+  // Greek title (optionally ending in an ASCII Roman numeral) + multi-word English title,
+  // avoiding false splits on single loanwords ("Εισαγωγή στην Python") or parentheticals.
+  const split = text.match(
+    /^(\p{Script=Greek}[\p{Script=Greek}\s\d.,]*(?:\s+(?:I{1,3}|IV|V|VI))?)(?:\s+[-–/]\s+|\s+)([A-Z][a-z][A-Za-z\d.,&]*\s+[A-Za-z\d][A-Za-z\d\s.,&/-]*)$/u,
+  )
+  if (!split) return fullname
+  const el = split[1]!.trim()
+  const en = split[2]!.trim()
+  if (/[()]/.test(el) || /[()]/.test(en)) return fullname
+  return locale.startsWith('el') ? el : en
 }
 
 export function projectItem(project: Project, course: Course, now: number): Item {
@@ -200,20 +230,32 @@ export interface Data {
 export function buildFeed({ courses, events, hackathons, groups, changes = [], status = null, problems }: Data, date: Date): Feed {
   const now = athensWall(date)
   const seen = new Set<string>()
-  const projects = (courses ?? []).flatMap((c) =>
-    c.projects.map((p) => {
+  const courseSummaries: CourseSummary[] = []
+  const projects = (courses ?? []).flatMap((c) => {
+    const built = c.projects.map((p) => {
       const item = projectItem(p, c, now)
       while (seen.has(item.id)) item.id += 'x'
       seen.add(item.id)
       return item
-    }),
-  )
+    })
+    courseSummaries.push({
+      id: c.course.id,
+      shortname: c.course.shortname,
+      fullname: c.course.fullname,
+      activeProjects: built.filter((item) => !item.over).length,
+      totalProjects: built.length,
+      incomplete: c.errors.length > 0,
+    })
+    return built
+  })
+  courseSummaries.sort((a, b) => Number(b.activeProjects > 0) - Number(a.activeProjects > 0))
   return {
     items: [
       ...projects,
       ...events.map((e) => eventItem(e, now)),
       ...hackathons.map((h) => hackathonItem(h, now)),
     ].toSorted(inOrder),
+    courses: courseSummaries,
     incomplete: (courses ?? []).filter((c) => c.errors.length > 0).map((c) => c.course.fullname),
     connected: courses !== null,
     groups,

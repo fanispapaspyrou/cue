@@ -24,10 +24,11 @@ import { athensWall } from './time'
 
 const REFRESH = 5 * 60_000
 const NONE: string[] = []
+const NONE_IDS: number[] = []
 const browserLang: Lang = navigator.language.startsWith('el') ? 'el' : 'en'
 
 /** Tells the student about things that were not there at the last refresh. */
-function useAnnouncements(feed: Feed | null, now: number, t: Text, on: boolean) {
+function useAnnouncements(feed: Feed | null, now: number, t: Text, on: boolean, hiddenCourses: number[]) {
   const known = useRef<Set<string> | null>(null)
   useEffect(() => {
     if (!feed) return
@@ -37,9 +38,10 @@ function useAnnouncements(feed: Feed | null, now: number, t: Text, on: boolean) 
     if (!before || !on) return
     for (const item of feed.items) {
       if (before.has(item.id) || item.over) continue
+      if (item.section === 'projects' && hiddenCourses.includes(item.course.course.id)) continue
       void notify(item.title, announcement(item, now, t), `/${item.section}/${item.id}`)
     }
-  }, [feed, now, t, on])
+  }, [feed, now, t, on, hiddenCourses])
 }
 
 /** In hosted mode, keep course pages behind @aueb.gr sign-in. Local `cue serve` needs no login. */
@@ -65,6 +67,11 @@ function RequireAuth({ children }: { children: ReactNode }) {
 export function App() {
   const [lang, setLang] = useStored<Lang>('cue.lang', browserLang)
   const [opened, setOpened] = useStored('cue.opened', NONE)
+  const [rawHiddenCourses, setHiddenCourses] = useStored<number[]>('cue.hiddenCourses', NONE_IDS)
+  const hiddenCourses = useMemo(
+    () => (Array.isArray(rawHiddenCourses) ? rawHiddenCourses.filter((id): id is number => typeof id === 'number') : NONE_IDS),
+    [rawHiddenCourses],
+  )
   const [data, setData] = useState<Data | null>(null)
   const [failed, setFailed] = useState(false)
   const [savedAt, setSavedAt] = useState<number | null>(null)
@@ -156,12 +163,23 @@ export function App() {
 
   const feed = useMemo(() => data && buildFeed(data, date), [data, date])
   const now = athensWall(date)
-  useAnnouncements(feed, now, t, useNotify().on)
+  useAnnouncements(feed, now, t, useNotify().on, hiddenCourses)
 
   const markOpened = useCallback(
     (id: string) => setOpened((ids) => (ids.includes(id) ? ids : [...ids, id])),
     [setOpened],
   )
+
+  const toggleCourse = useCallback(
+    (courseId: number) =>
+      setHiddenCourses((ids) => {
+        const list = Array.isArray(ids) ? ids : []
+        return list.includes(courseId) ? list.filter((id) => id !== courseId) : [...list, courseId]
+      }),
+    [setHiddenCourses],
+  )
+
+  const showAllCourses = useCallback(() => setHiddenCourses(() => NONE_IDS), [setHiddenCourses])
 
   const state = useMemo<AppState>(
     () => ({
@@ -174,9 +192,13 @@ export function App() {
       isNew: (item) => isNew(item, opened, date),
       isNewChange: (change) => isNewChange(change, opened, date),
       markOpened,
+      hiddenCourses,
+      isCourseVisible: (courseId) => !hiddenCourses.includes(courseId),
+      toggleCourse,
+      showAllCourses,
       toggleLang: () => setLang((l) => (l === 'el' ? 'en' : 'el')),
     }),
-    [feed, failed, savedAt, load, now, opened, date, markOpened, setLang],
+    [feed, failed, savedAt, load, now, opened, date, markOpened, hiddenCourses, toggleCourse, showAllCourses, setLang],
   )
 
   return (

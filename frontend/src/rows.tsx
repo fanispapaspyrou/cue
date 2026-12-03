@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link, useLocation, useViewTransitionState } from 'react-router'
 import { isSoon } from './agenda'
-import { type Item, nextLabel, timeLeft, warning } from './feed'
+import { courseName, type Item, nextLabel, timeLeft, warning } from './feed'
 import { NewMark } from './parts'
 import { useApp } from './state'
 import { useText } from './text'
@@ -14,7 +14,8 @@ export function useMoving(item: Item): (part: 'title' | 'when') => { viewTransit
   return (part) => (moving ? { viewTransitionName: `item-${part}` } : undefined)
 }
 
-/** A page of a wall calendar: the one thing you look for in every list. Ciel when it is close. */
+/** A page of a wall calendar: the one thing you look for in every list. Ciel when it is close.
+ *  When a project has no fixed date yet, shows a calm calendar glyph instead of a broken "?". */
 export function Tile({ at, soon = false, over = false, style }: { at: Moment | null; soon?: boolean; over?: boolean; style?: React.CSSProperties }) {
   const t = useText()
   return (
@@ -25,7 +26,10 @@ export function Tile({ at, soon = false, over = false, style }: { at: Moment | n
           <span className="tile-month">{formatWall(at.ms, t.locale, { month: 'short' })}</span>
         </>
       ) : (
-        <span aria-hidden="true">?</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="5.5" width="16" height="14.5" rx="2" />
+          <path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5M9.5 15h5" />
+        </svg>
       )}
     </span>
   )
@@ -61,6 +65,8 @@ function ItemRow({ item, details }: { item: Item; details: boolean }) {
   const flag = !item.over && item.deadline && warning(item.deadline, t)
   const at = item.next ? dayAndTime(item.next, t.locale) : item.deadline?.due_text || item.deadline?.due || t.noDate
   const summary = item.section === 'events' ? item.event.summary : item.section === 'hackathons' ? item.hackathon.summary : ''
+  const obligation = item.section === 'projects' && item.project.obligation && item.project.obligation !== 'unclear' ? item.project.obligation : null
+  const kind = item.section === 'projects' ? t.projectKinds[item.project.kind] : ''
   return (
     <li className="row">
       <Tile at={item.next} soon={isSoon(item, now)} over={item.over} style={moving('when')} />
@@ -74,7 +80,11 @@ function ItemRow({ item, details }: { item: Item; details: boolean }) {
         <p className="row-facts">
           {isNew(item) && <NewMark />}
           {item.section === 'projects' ? (
-            <span>{item.context}</span>
+            <>
+              {obligation && <span className={`pill pill-${obligation}`}>{t.obligation[obligation]}</span>}
+              {kind && <span className="text-ink">{kind}</span>}
+              <span>{courseName(item.context, t.locale)}</span>
+            </>
           ) : (
             <>
               <span className="text-ink">{item.section === 'events' ? t.event : t.hackathon}</span>

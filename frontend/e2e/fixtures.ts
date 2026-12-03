@@ -47,6 +47,13 @@ export function testCourses(date: Date): Course[] {
           id: 'db-shop',
           title: 'Βάση δεδομένων για ένα μικρό κατάστημα',
           kind: 'group_project',
+          obligation: 'required',
+          obligation_basis: [
+            { text: 'Υποχρεωτική ομαδική εργασία', sources: [brief(1, 'Η εργασία είναι υποχρεωτική για την επιτυχή ολοκλήρωση του μαθήματος.', { url: 'https://moodle.example/pluginfile.php/1/brief.pdf' })] },
+          ],
+          handin: [
+            { text: 'Υποβολή στο eduportal από ένα μέλος της ομάδας', sources: [brief(2, 'Η υποβολή γίνεται ηλεκτρονικά στο eduportal από ένα μόνο μέλος.', { url: 'https://moodle.example/pluginfile.php/1/brief.pdf' })] },
+          ],
           summary: 'Σχεδιάζετε και υλοποιείτε τη βάση ενός καταστήματος της επιλογής σας, από το διάγραμμα μέχρι τα ερωτήματα SQL.',
           deliverables: [
             { text: 'Αναφορά σε PDF, έως 15 σελίδες', sources: [brief(3, 'Η αναφορά παραδίδεται σε μορφή PDF και δεν ξεπερνά τις 15 σελίδες.')] },
@@ -82,6 +89,7 @@ export function testCourses(date: Date): Course[] {
           id: 'mkt-plan',
           title: 'Σχέδιο μάρκετινγκ για νέο προϊόν',
           kind: 'group_project',
+          obligation: 'optional',
           summary: 'Διαλέγετε ένα προϊόν που δεν υπάρχει ακόμα στην Ελλάδα και δείχνετε πώς θα το λανσάρατε.',
           deliverables: [{ text: 'Παρουσίαση έως 12 διαφάνειες', sources: [plan(2, 'Η παρουσίαση δεν ξεπερνά τις 12 διαφάνειες.')] }],
           rules: [{ text: 'Ομάδες 4 έως 5 ατόμων', sources: [plan(1, 'Ομάδες 4 έως 5 ατόμων.')] }],

@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { describe } from './change'
+import { CourseFilterBanner } from './courses'
 import { type Item, projectOf, thisWeek } from './feed'
 import { webUrl } from './markdown'
 import { Heading, NewMark, NotReady, Page } from './parts'
@@ -98,17 +99,20 @@ export function ProjectChanges({ item }: { item: Item }) {
   )
 }
 
-/** On home: what changed about them this week, and how much else changed. */
+/** On home: what changed about your courses this week — project changes first, plus recent Moodle updates. */
 export function WeekChanges() {
   const t = useText()
-  const { feed, date, isNewChange } = useApp()
+  const { feed, date, isNewChange, isCourseVisible } = useApp()
   if (!feed) return null
-  const week = thisWeek(feed.changes, date)
-  const inProjects = week.flatMap((c) => {
-    const project = projectOf(c, feed.items)
-    return c.category === 'project' && project ? [{ c, project }] : []
-  })
-  const others = week.length - inProjects.length
+  const week = thisWeek(feed.changes, date).filter((c) => isCourseVisible(c.course.id))
+  const inProjects = week
+    .filter((c) => c.category === 'project')
+    .map((c) => ({ c, project: projectOf(c, feed.items) }))
+  const rawUpdates = week.filter((c) => c.category !== 'project')
+  const shownProjects = inProjects.slice(0, 3)
+  const rawSlots = Math.max(0, 3 - shownProjects.length)
+  const shownRaw = rawUpdates.slice(0, rawSlots)
+  const moreRaw = rawUpdates.length - shownRaw.length
   if (week.length === 0) return null
   return (
     <section>
@@ -118,16 +122,31 @@ export function WeekChanges() {
           {t.allChanges}
         </Link>
       </div>
-      {inProjects.length > 0 && (
+      {(shownProjects.length > 0 || shownRaw.length > 0) && (
         <ul className="rows">
-          {inProjects.slice(0, 3).map(({ c, project }) => (
-            <Line key={c.id} change={c} project={project} fresh={isNewChange(c)} to={`/projects/${project.id}`}>
-              {project.title}
+          {shownProjects.map(({ c, project }) => (
+            <Line
+              key={c.id}
+              change={c}
+              project={project}
+              fresh={isNewChange(c)}
+              to={project ? `/projects/${project.id}` : undefined}
+            >
+              {project ? project.title : <span>{c.course.shortname}</span>}
+            </Line>
+          ))}
+          {shownRaw.map((c) => (
+            <Line key={c.id} change={c} fresh={isNewChange(c)}>
+              <span>{c.course.shortname}</span>
             </Line>
           ))}
         </ul>
       )}
-      {others > 0 && <p className="mt-2 text-[0.9375rem] text-soft">{t.moodleUpdates(others)}</p>}
+      {moreRaw > 0 && (
+        <p className="mt-2 text-[0.9375rem] text-soft">
+          {shownRaw.length > 0 ? t.moreMoodleUpdates(moreRaw) : t.moodleUpdates(moreRaw)}
+        </p>
+      )}
     </section>
   )
 }
@@ -135,12 +154,15 @@ export function WeekChanges() {
 /** Every change this month: project changes first, then Moodle's own, course by course. */
 export function ChangesPage() {
   const t = useText()
-  const { feed } = useApp()
+  const { feed, hiddenCourses, isCourseVisible } = useApp()
+  const visibleChanges = feed ? feed.changes.filter((c) => isCourseVisible(c.course.id)) : []
+  const filterKey = hiddenCourses.toSorted((a, b) => a - b).join(',')
   return (
     <Page title={t.changes}>
       <Heading>{t.changes}</Heading>
-      {/* Mounted once the data is here, so what counts as new is read from real data. */}
-      {feed ? <AllChanges changes={feed.changes} items={feed.items} /> : <NotReady />}
+      {feed && <CourseFilterBanner />}
+      {/* Mounted per filter state so newly revealed changes get "New" marks and are marked opened. */}
+      {feed ? <AllChanges key={filterKey} changes={visibleChanges} items={feed.items} /> : <NotReady />}
     </Page>
   )
 }

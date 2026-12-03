@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect } from 'react'
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router'
 import { addMonths, byDay, dayId, type Entry, monthKey, monthStart, undated, weeksOf } from './calendar'
+import { CourseFilterBanner } from './courses'
 import { sections, warning } from './feed'
 import { Legend } from './home'
 import { Heading, Incomplete, NotReady, Page } from './parts'
@@ -12,7 +13,7 @@ import { DAY, formatWall } from './time'
  *  dots, and the same things as a list underneath. */
 export function CalendarPage() {
   const t = useText()
-  const { feed, now } = useApp()
+  const { feed, now, isCourseVisible } = useApp()
   const [params] = useSearchParams()
   const { state, hash } = useLocation() as { state: { going?: 'back' | 'on' } | null; hash: string }
   const arrived = useNavigationType() !== 'POP'
@@ -25,8 +26,9 @@ export function CalendarPage() {
   const thisMonth = monthStart(null, now)
   const next = addMonths(month, 1)
   const today = Math.floor(now / DAY) * DAY
-  const days = byDay(feed?.items ?? [])
-  const loose = undated(feed?.items ?? [], now)
+  const visibleItems = (feed?.items ?? []).filter((i) => i.section !== 'projects' || isCourseVisible(i.course.course.id))
+  const days = byDay(visibleItems)
+  const loose = undated(visibleItems, now)
   // What is already behind you this month stays in the grid, but does not open the list.
   const listed = [...days.keys()]
     .filter((d) => d >= (month === thisMonth ? today : month) && d < next)
@@ -47,6 +49,7 @@ export function CalendarPage() {
         {name}
       </Heading>
       {!feed && <NotReady />}
+      {feed && <CourseFilterBanner />}
       <table key={month} data-going={state?.going} className="month w-full table-fixed border-separate border-spacing-0">
         <caption className="sr-only">{name}</caption>
         <thead>
@@ -84,7 +87,7 @@ export function CalendarPage() {
           </section>
         ))}
       </div>
-      {feed?.connected && feed.incomplete.length === 0 && feed.problems.length === 0 && listed.length === 0 && <p className="mt-8 text-soft lg:hidden">{t.freeMonth}</p>}
+      {feed?.connected && feed.courses.every((c) => !c.incomplete || !isCourseVisible(c.id)) && feed.problems.length === 0 && listed.length === 0 && <p className="mt-8 text-soft lg:hidden">{t.freeMonth}</p>}
       {loose.length > 0 && (
         <section className="mt-12">
           <h2 className="mb-3 text-xl font-semibold">{t.noDate}</h2>

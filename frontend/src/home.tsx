@@ -3,7 +3,8 @@ import { Link } from 'react-router'
 import { agenda } from './agenda'
 import { byDay, dayId, monthKey } from './calendar'
 import { WeekChanges } from './changes'
-import type { Item } from './feed'
+import { CourseFilterBanner } from './courses'
+import { courseName, type Item } from './feed'
 import { isOpportunity } from './opportunities'
 import { Heading, Incomplete, Nothing, NotReady, Page } from './parts'
 import { Rows } from './rows'
@@ -18,23 +19,49 @@ function nextUp(items: Item[], isNew: (item: Item) => boolean): Item[] {
   return items.filter((i) => first.has(i) || isNew(i))
 }
 
-/** Two weeks at a glance, then what is next: projects first, opportunities beside them. */
+/** Semester radar: two-week strip when anything dated is ahead, then projects, Moodle changes, and opportunities. */
 export function Home() {
   const t = useText()
-  const { feed, now, isNew } = useApp()
+  const { feed, now, isNew, isCourseVisible, showAllCourses } = useApp()
   const inOrder = (items: Item[]) => agenda(items, now, t).flatMap((s) => s.items)
-  const projects = inOrder(feed?.items.filter((i) => i.section === 'projects') ?? [])
-  const opportunities = inOrder(feed?.items.filter(isOpportunity) ?? [])
+  const visibleItems = (feed?.items ?? []).filter((i) => i.section !== 'projects' || isCourseVisible(i.course.course.id))
+  const projects = inOrder(visibleItems.filter((i) => i.section === 'projects'))
+  const opportunities = inOrder(visibleItems.filter(isOpportunity))
+  const visibleCourses = (feed?.courses ?? []).filter((c) => isCourseVisible(c.id))
+  const allCoursesHidden = (feed?.courses.length ?? 0) > 0 && visibleCourses.length === 0
+  const noProjectCourses = visibleCourses.filter((c) => c.totalProjects === 0 && !c.incomplete)
+
+  const today = Math.floor(now / DAY) * DAY
+  const days = byDay(visibleItems)
+  const hasFortnightEntries = Array.from({ length: 14 }, (_, i) => today + i * DAY).some((day) => (days.get(day)?.length ?? 0) > 0)
+
   return (
     <Page title="">
       <Heading>{formatWall(now, t.locale, { weekday: 'long', day: 'numeric', month: 'long' })}</Heading>
       {feed ? (
         <>
-          {projects.length + opportunities.length > 0 && <Fortnight items={feed.items} />}
+          <CourseFilterBanner />
+          {hasFortnightEntries && <Fortnight items={visibleItems} />}
           <div className="grid gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
             <div className="space-y-14">
               <Part name={t.projects} to="/projects" all={t.seeAll.projects} count={projects.length}>
-                {projects.length > 0 ? <Rows items={nextUp(projects, isNew)} /> : <Nothing section="projects" />}
+                {allCoursesHidden ? (
+                  <p className="mt-4 text-soft">
+                    {t.allCoursesHidden}{' '}
+                    <button type="button" className="link" onClick={showAllCourses}>
+                      {t.showAllCourses}
+                    </button>
+                  </p>
+                ) : projects.length > 0 ? (
+                  <Rows items={nextUp(projects, isNew)} />
+                ) : (
+                  <Nothing section="projects" />
+                )}
+                {noProjectCourses.length > 0 && (
+                  <p className="mt-4 text-base text-soft">
+                    {t.noProjectInline(noProjectCourses.map((c) => courseName(c.fullname, t.locale)).join(', '))}
+                  </p>
+                )}
                 <Incomplete section="projects" />
               </Part>
               <WeekChanges />

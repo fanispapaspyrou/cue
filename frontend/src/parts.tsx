@@ -2,7 +2,7 @@ import { CheckedAt, Freshness } from './changes'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useApp } from './state'
-import type { Section } from './feed'
+import { courseName, type Section } from './feed'
 import { askToInstall, installWay, useInstalled } from './install'
 import { say } from './note'
 import { useNotify } from './notify'
@@ -207,10 +207,12 @@ export function NewMark() {
 /** What could not be read in a part, so a short list is never mistaken for the whole of it. */
 export function Incomplete({ section }: { section: Section }) {
   const t = useText()
-  const { feed } = useApp()
+  const { feed, isCourseVisible } = useApp()
   const lines =
     section === 'projects'
-      ? (feed?.incomplete ?? []).map((course) => t.incomplete(course))
+      ? (feed?.courses ?? [])
+          .filter((course) => course.incomplete && isCourseVisible(course.id))
+          .map((course) => t.incomplete(courseName(course.fullname, t.locale)))
       : feed?.problems.includes(section)
         ? [t.partMissing[section]]
         : []
@@ -224,9 +226,12 @@ export function Incomplete({ section }: { section: Section }) {
 /** Nothing ahead in a part. Only says so when everything in it was read. */
 export function Nothing({ section }: { section: Section | 'opportunities' }) {
   const t = useText()
-  const { feed } = useApp()
+  const { feed, isCourseVisible } = useApp()
   if (!feed) return null
-  const unread = section === 'projects' ? feed.incomplete : feed.problems.filter((p) => p === section || (section === 'opportunities' && (p === 'events' || p === 'hackathons')))
+  const unread =
+    section === 'projects'
+      ? feed.courses.filter((c) => c.incomplete && isCourseVisible(c.id)).map((c) => c.fullname)
+      : feed.problems.filter((p) => p === section || (section === 'opportunities' && (p === 'events' || p === 'hackathons')))
   if (unread.length > 0) return null
   return (
     <p className="text-soft">
