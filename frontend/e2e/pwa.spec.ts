@@ -21,7 +21,7 @@ test('opens without internet with what it last read, and says it is old', async 
   await expect(page.getByText(/^No connection\. This is from/)).toBeVisible()
   await page.goto('/')
   await expect(first).toHaveText(title)
-  await expect(page.getByRole('heading', { level: 3 })).toHaveCount(3)
+  await expect(page.getByRole('heading', { level: 3 })).toHaveCount(8)
 
   await context.setOffline(false)
   await page.unroute('**/api/**')

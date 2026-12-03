@@ -21,25 +21,38 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 
 ## Design rules
 
-- **The best UI is no UI.** Home is three parts with the next thing in each. No cards or
-  menus, and icons only at the top right. Anything more appears only when asked for.
-- **White first, ciel second.** White is the page. Ciel is for what matters: "New", buttons, today, the
-  open tab and things in the calendar. Parts of cue do not get their own colours. The dark mode button
+- **Organised by time.** Every list is cut into On now, This week, Next week, Later this month, then month by
+  month, and last what has no date (`src/agenda.ts`). Nobody reads a long list, they read the top of a short one.
+- **One row.** Date, what it is, what happens then, how long is left: in that order and in line, on every page
+  (`src/rows.tsx`). It lays itself out by the room it has (container queries), so the same row works in a
+  narrow column and on a phone. The date is a tile, ciel when it is on now or three days away or less.
+- **Home** is the next two weeks at a glance, the next projects, what changed this week, and the next
+  opportunities. Each part links to the whole list.
+- **Opportunities** holds events and hackathons in one list (`src/opportunities-page.tsx`), with a search that
+  ignores accents and capitals, All / Events / Hackathons, and Next 7 days / Free / Online. "Free" and "Online"
+  are read from the listing's own words, and a filter that would find nothing is not offered. The search and
+  filters live in the address, so coming back from an event finds the same list. `/events` and `/hackathons`
+  lead there; one event or hackathon keeps its own address.
+- **A project's page** has what it is on the left and its deadlines on the right, in view while you read. Parts
+  longer than eight lines show six and say how many more there are.
+- **White first, ciel second.** White is the page. Ciel is for what matters: what is close, "New", the main
+  button, today and the open tab. Everything else is a hairline or grey. The dark mode button
   swaps white for charcoal and keeps the same ciel. White is the default, whatever the device prefers. Everything
   is set at the top of `src/styles.css`.
+- **Filled is due, outlined is optional.** In the calendar and on home, a deadline is filled, and an event or a
+  hackathon is an outline.
 - **The calendar holds everything**: every project deadline (not only the
   next one), events, and each hackathon's closing date and days. Anything longer than a week marks only
   its first and last day. Deadlines without a date are listed under the month, never dropped. Its logic
   is in `src/calendar.ts`.
-- **One layout.** Left: when. Right: what. The same on every page (`Row` in `src/parts.tsx`).
-- **Say how far, then when.** "5 days" is large, the exact date is small.
+- **Tabs** are in the top bar, and along the bottom on phones.
 - **Every fact opens** to the professor's exact words and a link to Moodle. Unverified quotes are
   flagged on the line itself, and an unsure date is flagged wherever it appears. Course files are never hosted here.
 - **"New"** shows for a week after something comes out, until opened.
 - **The first visit** to `/` shows the landing page (`src/landing.tsx`): download the app, or continue in the
   browser. It is seen once, never in the installed app, and links to anything else skip it.
 - **The top right is for you**: "Download now" until cue is installed, notifications (the bell, filled when
-  on), dark mode, and your account. On phones these are on home only, as icons. Deleting your account takes a second press, and focus lands on Cancel.
+  on), dark mode, and your account. Deleting your account takes a second press, and focus lands on Cancel.
 - **Old data says so.** Without a connection cue shows the copy from last time, with its date at the top.
 - **Motion only explains. The logo draws itself once per visit, then it, the open tab's line and the
   title you tapped travel between pages. Months come from the side you head to, quotes unfold, and dark

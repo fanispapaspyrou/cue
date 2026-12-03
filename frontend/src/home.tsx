@@ -1,104 +1,130 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
+import { agenda } from './agenda'
+import { byDay, dayId, monthKey } from './calendar'
+import { WeekChanges } from './changes'
+import type { Item } from './feed'
+import { isOpportunity } from './opportunities'
+import { Heading, Incomplete, Nothing, NotReady, Page } from './parts'
+import { Rows } from './rows'
 import { useApp } from './state'
-import { type Section, sections } from './feed'
-import { Account, BellButton, CalendarIcon, Context, Download, Incomplete, Logo, NewMark, Nothing, NotReady, Row, Stale, ThemeButton, Title, When } from './parts'
 import { useText } from './text'
-import { exact, formatWall } from './time'
-import { CheckedAt, Freshness, WeekChanges } from './changes'
+import { DAY, formatWall } from './time'
 
-/** Three parts, and the next thing in each. Nothing else to look at. */
+/** The first five, and whatever just came out. Things that run for months lead the full list, but here
+ *  they take two places at most, or they would hide what is next. */
+function nextUp(items: Item[], isNew: (item: Item) => boolean): Item[] {
+  const first = new Set([...items.filter((i) => i.on).slice(0, 2), ...items.filter((i) => !i.on)].slice(0, 5))
+  return items.filter((i) => first.has(i) || isNew(i))
+}
+
+/** Two weeks at a glance, then what is next: projects first, opportunities beside them. */
 export function Home() {
   const t = useText()
-  const { feed, now } = useApp()
+  const { feed, now, isNew } = useApp()
+  const inOrder = (items: Item[]) => agenda(items, now, t).flatMap((s) => s.items)
+  const projects = inOrder(feed?.items.filter((i) => i.section === 'projects') ?? [])
+  const opportunities = inOrder(feed?.items.filter(isOpportunity) ?? [])
   return (
-    <main tabIndex={-1} className="flex min-h-dvh flex-col outline-none">
-      <title>cue</title>
-      <header className="flex items-center justify-between px-(--gutter) pt-4">
-        <h1>
-          <Logo className="size-9" />
-          <span className="sr-only">cue</span>
-        </h1>
-        <div className="flex items-center gap-x-4 max-[23rem]:gap-x-2.5 sm:gap-x-5">
-          <span className="text-soft max-lg:hidden">
-            {formatWall(now, t.locale, { weekday: 'long', day: 'numeric', month: 'long' })}
-          </span>
-          <Download />
-          <Link to="/calendar" viewTransition className="tap font-semibold">
-            <CalendarIcon />
-            <span className="link max-sm:sr-only">{t.calendar}</span>
-          </Link>
-          <BellButton />
-          <ThemeButton />
-          <Account />
-        </div>
-      </header>
-      <Stale className="px-(--gutter) pt-4" />
-      <Freshness className="px-(--gutter) pt-4" />
+    <Page title="">
+      <Heading>{formatWall(now, t.locale, { weekday: 'long', day: 'numeric', month: 'long' })}</Heading>
       {feed ? (
-        sections.map((s) => <Band key={s} section={s} />)
+        <>
+          {projects.length + opportunities.length > 0 && <Fortnight items={feed.items} />}
+          <div className="grid gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+            <div className="space-y-14">
+              <Part name={t.projects} to="/projects" all={t.seeAll.projects} count={projects.length}>
+                {projects.length > 0 ? <Rows items={nextUp(projects, isNew)} /> : <Nothing section="projects" />}
+                <Incomplete section="projects" />
+              </Part>
+              <WeekChanges />
+            </div>
+            <Part name={t.opportunities} to="/opportunities" all={t.seeAll.opportunities} count={opportunities.length}>
+              {opportunities.length > 0 ? <Rows items={nextUp(opportunities, isNew)} /> : <Nothing section="opportunities" />}
+              <Incomplete section="events" />
+              <Incomplete section="hackathons" />
+            </Part>
+          </div>
+        </>
       ) : (
-        <div className="flex-1 px-(--gutter) pt-10">
-          <NotReady />
-        </div>
+        <NotReady />
       )}
-      <Footer />
-    </main>
+    </Page>
   )
 }
 
-function Band({ section }: { section: Section }) {
-  const t = useText()
-  const { feed, isNew } = useApp()
-  const ahead = feed!.items.filter((i) => i.section === section && !i.over)
-  const [lead, ...rest] = ahead
-  const news = rest.filter(isNew)
+function Part({ name, to, all, count, children }: { name: string; to: string; all: string; count: number; children: ReactNode }) {
   return (
-    <section
-      className={`band relative flex flex-col justify-center px-(--gutter) py-6 ${section === 'projects' ? 'flex-[5]' : 'flex-[4] border-t border-line'}`}
-    >
-      <h2 className="mb-3">
-        <Link to={`/${section}`} viewTransition className="group relative z-10 inline-block">
-          <span className="link font-semibold">{t[section]}</span>
-          {rest.length > 0 && <span className="text-soft group-hover:underline"> {t.more(rest.length)}</span>}
+    <section>
+      <div className="part-head">
+        <h2 className="text-xl font-semibold">{name}</h2>
+        <Link to={to} viewTransition className="link text-[0.9375rem] text-soft">
+          {all}
+          {count > 0 && ` (${count})`}
         </Link>
-      </h2>
-      {lead ? (
-        <Row left={<When item={lead} big />}>
-          <Title item={lead} big as="h3" />
-          <Context item={lead} fresh={isNew(lead)} />
-          {news.length > 0 && (
-            <ul className="mt-4 space-y-2">
-              {news.map((i) => (
-                <li key={i.id}>
-                  <Link to={`/${section}/${i.id}`} viewTransition className="link relative z-10">
-                    <NewMark />
-                    {i.title}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Row>
-      ) : (
-        <Nothing section={section} />
-      )}
-      {section === 'projects' && <WeekChanges />}
-      <Incomplete section={section} />
+      </div>
+      {children}
     </section>
   )
 }
 
-function Footer() {
+/** The next fourteen days. A filled mark is a deadline, an outlined one is an event or a hackathon. */
+function Fortnight({ items }: { items: Item[] }) {
   const t = useText()
-  const { feed, toggleLang } = useApp()
+  const { now } = useApp()
+  const today = Math.floor(now / DAY) * DAY
+  const days = byDay(items)
   return (
-    <footer
-      className="flex flex-wrap items-center gap-x-8 gap-y-3 px-(--gutter) pb-5 text-[0.9375rem] text-soft"
-    >
-      {feed?.freshness?.checkedAt ? <CheckedAt /> : feed?.readAt && <p>{t.readAt(exact({ ms: feed.readAt, hasTime: true }, t.locale))}</p>}
-      <button type="button" className="link sm:ml-auto" onClick={toggleLang}>
-        {t.otherLanguage}
-      </button>
-    </footer>
+    <section aria-label={t.nextTwoWeeks} className="mb-12 sm:mb-14">
+      <ol className="fortnight">
+        {Array.from({ length: 14 }, (_, i) => today + i * DAY).map((day) => {
+          const entries = days.get(day) ?? []
+          const deadlines = entries.filter((e) => e.deadline).length
+          const inside = (
+            <>
+              <span className="text-[0.8125rem] text-soft">{formatWall(day, t.locale, { weekday: 'short' })}</span>
+              <span className={`fortnight-number ${day === today ? 'today' : ''}`}>{new Date(day).getUTCDate()}</span>
+              <span aria-hidden="true" className="marks">
+                {entries.toSorted((a, b) => Number(!a.deadline) - Number(!b.deadline)).slice(0, 4).map((e, n) => (
+                  // oxlint-disable-next-line react/no-array-index-key -- plain marks, all alike
+                  <span key={n} className={e.deadline ? 'mark' : 'mark mark-open'} />
+                ))}
+              </span>
+            </>
+          )
+          const name = formatWall(day, t.locale, { weekday: 'long', day: 'numeric', month: 'long' })
+          return (
+            <li key={day} aria-current={day === today ? 'date' : undefined}>
+              {entries.length > 0 ? (
+                <Link
+                  to={`/calendar?month=${monthKey(day)}#${dayId(day)}`}
+                  viewTransition
+                  aria-label={`${name}: ${[deadlines && t.deadlineCount(deadlines), entries.length > deadlines && t.otherCount(entries.length - deadlines)].filter(Boolean).join(', ')}`}
+                >
+                  {inside}
+                </Link>
+              ) : (
+                <div>{inside}</div>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      <Legend />
+    </section>
+  )
+}
+
+export function Legend({ className = '' }: { className?: string }) {
+  const t = useText()
+  return (
+    <p aria-hidden="true" className={`mt-3 flex flex-wrap gap-x-6 gap-y-1 text-[0.875rem] text-soft ${className}`}>
+      <span className="flex items-center gap-2">
+        <span className="mark" /> {t.deadline}
+      </span>
+      <span className="flex items-center gap-2">
+        <span className="mark mark-open" /> {t.eventOrHackathon}
+      </span>
+    </p>
   )
 }

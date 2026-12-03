@@ -86,6 +86,9 @@ export function addMonths(month: number, n: number): number {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n)
 }
 
+/** The id of a day's section in the calendar's list. */
+export const dayId = (day: number) => `d-${new Date(day).toISOString().slice(0, 10)}`
+
 export const monthKey = (month: number) => new Date(month).toISOString().slice(0, 7)
 
 /** Whole weeks, Monday first, covering the month. */
