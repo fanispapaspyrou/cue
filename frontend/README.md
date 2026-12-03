@@ -101,14 +101,20 @@ content and must never be committed; build against a small made-up file in the s
   "academic_year": "2026-2027",
   "errors": [],                       // non-empty: projects/open_questions are [] or incomplete
   "models": { "screen": "claude-haiku-5-5", "assemble": "claude-opus-5-5" },
-  "prompt_version": 1,
+  "prompt_version": 2,
   "quotes": { "checked": 27, "unverified": 2 },
   "open_questions": ["Πότε είναι η τελική εξέταση;"],
+  "rejected": [{ "title": "…", "reason": "practice", "detail": "…", "sources": [Source], "by": "model" }],
+                                      // left out on purpose (not shown in the app); reason: no_handin |
+                                      // not_yet | assessment | old | practice | other; by: model | gate
   "projects": [
     {
       "title": "Εργασία Εξαμήνου (ομαδική)",
-      "kind": "group_project",        // individual_assignment | exercise_set | presentation | exam | other
+      "kind": "group_project",        // individual_assignment | exercise_set | presentation | other
       "summary": "…",
+      "handin": [Item],               // why it is listed: where a source says it is handed in
+      "obligation": "required",       // optional | unclear (no source says)
+      "obligation_basis": [Item],     // the words behind required/optional; empty when unclear
       "instructions": [Item], "deliverables": [Item], "rules": [Item], "grading": [Item],
       "deadlines": [
         {

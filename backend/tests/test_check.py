@@ -9,7 +9,8 @@ from urllib.parse import parse_qs
 import httpx
 import respx
 from helpers import BRIEF_P2, make_pdf, ts
-from test_extract import FakeLLM
+from test_extract import PROJECTS
+from test_extract import FakeLLM as _FakeLLM
 from test_fetch import BASE, REST, TOKEN, FakeMoodle
 
 from cue.check import check
@@ -18,6 +19,17 @@ from cue.fetch import fetch
 from cue.moodle import MoodleClient
 
 NOW = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+
+# This course files the brief under "00 Projects/", so its project cites that path.
+_CHECK_PROJECTS = json.loads(
+    json.dumps(PROJECTS).replace("file:Projects/brief.pdf", "file:00 Projects/brief.pdf")
+)
+
+
+def FakeLLM(
+    fail_titles: tuple[str, ...] = (),
+) -> _FakeLLM:
+    return _FakeLLM(fail_titles, projects=_CHECK_PROJECTS)
 
 
 class UpdatesMoodle(FakeMoodle):
@@ -103,7 +115,9 @@ def _seed(moodle: UpdatesMoodle, data: Path) -> Path:
     return cdir
 
 
-def _run_check(moodle: UpdatesMoodle, data: Path, llm: FakeLLM | None = None, **kwargs: Any) -> Any:
+def _run_check(
+    moodle: UpdatesMoodle, data: Path, llm: _FakeLLM | None = None, **kwargs: Any
+) -> Any:
     with respx.mock:
         respx.post(REST).mock(side_effect=moodle.rest)
         respx.get(url__startswith=f"{BASE}/webservice/pluginfile.php/").mock(
@@ -196,7 +210,7 @@ def test_check_cost_guard_skips_expensive_extraction(tmp_path: Path) -> None:
     )
     llm = FakeLLM()
 
-    # Default stage 2 estimate is $0.15; setting max_cost=0.05 must block extraction.
+    # Stage 2 alone (Opus, ~8K output tokens) costs over $0.05: max_cost=0.05 must block it.
     report = _run_check(moodle, tmp_path, llm, max_cost=0.05)
     assert llm.calls == []
     assert report.extraction_skipped_reason
@@ -473,7 +487,7 @@ def test_course_over_budget_on_its_own_is_reported(tmp_path: Path) -> None:
     moodle = UpdatesMoodle()
     cdir = _seed(moodle, tmp_path)
     (cdir / "files/Projects").mkdir(parents=True, exist_ok=True)
-    (cdir / "extraction.json").unlink()  # forces stage 2 (~$0.15)
+    (cdir / "extraction.json").unlink()  # forces stage 2 (over $0.10)
     mark_pending(tmp_path, [2])
     report = _run_check(moodle, tmp_path, FakeLLM(), max_cost=0.01)
     assert report.pending_extract == [2]

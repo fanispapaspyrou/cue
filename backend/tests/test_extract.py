@@ -65,6 +65,20 @@ PROJECTS = {
             "title": "Semester project",
             "kind": "group_project",
             "summary": "A report.",
+            "handin": [
+                {
+                    "text": "A PDF report is the deliverable",
+                    "sources": [
+                        {
+                            "source_id": "file:Projects/brief.pdf",
+                            "page": 2,
+                            "quote": "Deliverable: one PDF report.",
+                        }
+                    ],
+                }
+            ],
+            "obligation": "required",
+            "obligation_basis": [],  # no proof: the gate must turn this into "unclear"
             "instructions": [],
             "deliverables": [
                 {
@@ -103,6 +117,7 @@ PROJECTS = {
             "conflicts": ["The brief says 15/12, a later announcement says 20/12."],
         }
     ],
+    "rejected": [],
     "open_questions": [],
 }
 
@@ -110,9 +125,12 @@ PROJECTS = {
 class FakeLLM:
     """Answers by source title; records every call. Never touches the network."""
 
-    def __init__(self, fail_titles: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, fail_titles: tuple[str, ...] = (), projects: dict[str, Any] | None = None
+    ) -> None:
         self.calls: list[tuple[str, str]] = []
         self.fail_titles = fail_titles
+        self.projects = projects or PROJECTS
         self.notes = {"brief.pdf": BRIEF_NOTES, "Deadline moved": POST_NOTES}
 
     def parse(
@@ -135,7 +153,7 @@ class FakeLLM:
             )
             return schema.model_validate(data), Usage(1, 1000, 100, 0.001)
         assert schema is CourseProjects
-        return schema.model_validate(PROJECTS), Usage(1, 5000, 800, 0.1)
+        return schema.model_validate(self.projects), Usage(1, 5000, 800, 0.1)
 
 
 def screened_titles(llm: FakeLLM) -> list[str]:
@@ -166,14 +184,14 @@ def test_extract_course_end_to_end(tmp_path: Path) -> None:
     assert "Old exam" not in assemble_input  # past year
 
     assert ext.errors == []
-    assert ext.quotes_checked == 3 and ext.quotes_failed == 1
+    assert ext.quotes_checked == 4 and ext.quotes_failed == 1  # handin quote included
     refs = ext.projects[0]["deadlines"][0]["sources"]
     assert refs[0]["verified"] is True and refs[0]["url"].endswith("discuss.php?d=501")
     assert refs[1]["verified"] is False
 
     out = json.loads((cdir / "extraction.json").read_text(encoding="utf-8"))
     assert out["academic_year"] == "2026-2027"
-    assert out["quotes"] == {"checked": 3, "unverified": 1}
+    assert out["quotes"] == {"checked": 4, "unverified": 1}
     srcs = {s["id"]: s for s in out["sources"]}
     assert srcs["post:400"]["status"] == "past_year"
     assert srcs["file:Projects/scan.pdf"]["status"] == "skipped"
