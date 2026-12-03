@@ -247,21 +247,31 @@ export function isNew(item: Item, opened: string[], date: Date): boolean {
   return !item.over && age < (7 * DAY) / 1000 && ![item.id, ...item.aliases].some((id) => opened.includes(id))
 }
 
-/** The big words: how far away something is, in the form that is quickest to read. */
+/** How long is left, in as few words as there are: "3 days". Empty when there is no date to count to. */
+export function timeLeft(item: Item, now: number, t: Text): string {
+  if (item.over) return t.over
+  if (item.on) return t.onNow
+  return item.next ? daysLeft(item.next.ms, now, t) : ''
+}
+
+export function daysLeft(ms: number, now: number, t: Text): string {
+  const days = daysUntil(ms, now)
+  return days <= 0 ? t.today : days === 1 ? t.tomorrow : t.days(days)
+}
+
+/** For notifications, the big words: how far away something is, in the form that is quickest to read. */
 export function whenWords(item: Item, now: number, t: Text): string {
   if (item.over) return t.over
   if (item.on) return t.onNow
   if (!item.next) return t.noDate
   const days = daysUntil(item.next.ms, now)
-  if (days <= 0) return t.today
-  if (days === 1) return t.tomorrow
   // You plan an evening by its day, and work by the time left.
-  if (item.section === 'events') {
+  if (item.section === 'events' && days > 1) {
     const options: Intl.DateTimeFormatOptions =
       days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'short' }
     return formatWall(item.next.ms, t.locale, options)
   }
-  return t.days(days)
+  return daysLeft(item.next.ms, now, t)
 }
 
 /** The exact moment, without repeating what `whenWords` already said. */

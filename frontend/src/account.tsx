@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
-import { Page, Row } from './parts'
+import { Heading, Page } from './parts'
 import { authEnabled, deleteAccount, signOut, useEmail, useSession } from './session'
 import { useText } from './text'
 
@@ -54,7 +54,8 @@ export function AccountPage() {
 
   return (
     <Page title={t.account}>
-      <Row left={<h1 className="display font-light">{t.account}</h1>}>
+      <Heading>{t.account}</Heading>
+      <div className="max-w-xl">
         <p className="text-xl font-semibold break-words">{activeEmail}</p>
         <button
           type="button"
@@ -103,7 +104,7 @@ export function AccountPage() {
             </button>
           </p>
         )}
-      </Row>
+      </div>
     </Page>
   )
 }

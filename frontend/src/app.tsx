@@ -7,9 +7,10 @@ import { AccountPage } from './account'
 import { CalendarPage } from './calendar-page'
 import { Home } from './home'
 import { ItemPage } from './item'
+import { OpportunitiesPage } from './opportunities-page'
+import { ProjectsPage } from './projects-page'
 import { loadData, UnauthorizedError } from './load'
 import { Login } from './login'
-import { SectionPage } from './section'
 import { Start } from './start'
 import { Note } from './note'
 import { notify, useNotify } from './notify'
@@ -209,11 +210,13 @@ const router = createBrowserRouter([
   {
     element: <Root />,
     children: [
-      { path: '/projects', element: <RequireAuth><SectionPage section="projects" /></RequireAuth> },
+      { path: '/projects', element: <RequireAuth><ProjectsPage /></RequireAuth> },
       { path: '/projects/:id', element: <RequireAuth><ItemPage section="projects" /></RequireAuth> },
-      { path: '/events', element: <RequireAuth><SectionPage section="events" /></RequireAuth> },
+      { path: '/opportunities', element: <RequireAuth><OpportunitiesPage /></RequireAuth> },
+      // They had their own pages before.
+      { path: '/events', element: <Navigate to="/opportunities?show=events" replace /> },
       { path: '/events/:id', element: <RequireAuth><ItemPage section="events" /></RequireAuth> },
-      { path: '/hackathons', element: <RequireAuth><SectionPage section="hackathons" /></RequireAuth> },
+      { path: '/hackathons', element: <Navigate to="/opportunities?show=hackathons" replace /> },
       { path: '/hackathons/:id', element: <RequireAuth><ItemPage section="hackathons" /></RequireAuth> },
       { path: '/calendar', element: <RequireAuth><CalendarPage /></RequireAuth> },
       { path: '/changes', element: <RequireAuth><ChangesPage /></RequireAuth> },

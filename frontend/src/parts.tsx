@@ -1,8 +1,8 @@
-import { Freshness } from './changes'
+import { CheckedAt, Freshness } from './changes'
 import type { ReactNode } from 'react'
-import { Link, NavLink, useLocation, useViewTransitionState } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { useApp } from './state'
-import { type Item, nextLabel, type Section, sections, warning, whenExact, whenWords } from './feed'
+import type { Section } from './feed'
 import { askToInstall, installWay, useInstalled } from './install'
 import { say } from './note'
 import { useNotify } from './notify'
@@ -21,13 +21,19 @@ export function Logo({ className }: { className: string }) {
   )
 }
 
-/** Only for narrow screens, where the word does not fit. */
-export function CalendarIcon() {
+/** Drawn for the bar at the bottom of a phone. Wider screens only have the words. */
+const tabIcons = {
+  home: <path d="M4 11.5 12 4.5l8 7V20h-5.5v-5h-5v5H4Z" />,
+  projects: <path d="M6 3.5h8.5L19 8v12.5H6ZM14 3.5V8.5h5M9.5 13h6M9.5 16.5h4" />,
+  // A ticket.
+  opportunities: <path d="M3.5 7h17v3.2a2 2 0 0 0 0 3.6V17h-17v-3.2a2 2 0 0 0 0-3.6ZM14.5 7v2M14.5 11v2M14.5 15v2" />,
+  calendar: <path d="M4 6h16v14.5H4ZM4 10.5h16M8.5 3.5V8M15.5 3.5V8" />,
+}
+
+function TabIcon({ of }: { of: keyof typeof tabIcons }) {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <rect x="4" y="5.5" width="16" height="15" rx="3" />
-      <path d="M8.5 3v4.5M15.5 3v4.5" />
-      <circle cx="12" cy="14" r="2" fill="currentColor" stroke="none" />
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="tab-icon" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      {tabIcons[of]}
     </svg>
   )
 }
@@ -76,7 +82,7 @@ export function Download({ className = '' }: { className?: string }) {
   const installed = useInstalled()
   if (installed) return null
   return (
-    <button type="button" className={`button small tap ${className}`} onClick={() => say(askToInstall() ? '' : t.installBy[installWay()])}>
+    <button type="button" className={`button plain small tap ${className}`} onClick={() => say(askToInstall() ? '' : t.installBy[installWay()])}>
       {t.install}
     </button>
   )
@@ -88,7 +94,7 @@ export function Stale({ className }: { className: string }) {
   const { feed, failed, savedAt } = useApp()
   if (!feed || !failed) return null
   return (
-    <p role="status" className={`font-semibold ${className}`}>
+    <p role="status" className={`notice ${className}`}>
       {savedAt ? t.saved(exact({ ms: athensWall(new Date(savedAt)), hasTime: true }, t.locale)) : t.stale}
     </p>
   )
@@ -121,115 +127,81 @@ export function Account({ className = '' }: { className?: string }) {
   )
 }
 
-/** Every inner page: the logo goes home, the tabs go everywhere else. */
+const tabs = [
+  { key: 'home', to: '/', on: /^\/$/ },
+  { key: 'projects', to: '/projects', on: /^\/projects(\/|$)/ },
+  // Events and hackathons keep their own addresses, and both live under this tab.
+  { key: 'opportunities', to: '/opportunities', on: /^\/(opportunities|events|hackathons)(\/|$)/ },
+  { key: 'calendar', to: '/calendar', on: /^\/calendar$/ },
+] as const
+
+/** Every page: the logo goes home, the tabs go everywhere else, and what is yours is on the right.
+ *  On a phone the tabs are at the bottom, under your thumb. */
 export function Page({ title, children }: { title: string; children: ReactNode }) {
   const t = useText()
+  const { pathname } = useLocation()
   return (
     <div className="flex min-h-dvh flex-col">
-      <title>{`${title} | cue`}</title>
-      <nav className="topbar sticky top-0 z-20 flex h-13 justify-between gap-x-2 border-b border-line bg-ground px-(--gutter) text-[0.9375rem] max-[23rem]:px-3 max-[23rem]:text-[0.8125rem] sm:justify-start sm:gap-x-8">
-        <Link to="/" viewTransition className="flex items-center sm:pr-4">
-          <Logo className="size-7" />
+      <title>{title ? `${title} | cue` : 'cue'}</title>
+      <header className="topbar sticky top-0 z-20 flex h-14 items-center border-b border-line bg-ground px-(--gutter)">
+        <Link to="/" viewTransition className="mr-10 max-sm:mr-auto">
+          <Logo className="size-8" />
           <span className="sr-only">cue</span>
         </Link>
-        {sections.map((s) => (
-          <NavLink key={s} to={`/${s}`} viewTransition className="tab flex items-center px-1">
-            {({ isActive }) => (
-              <>
-                {t[s]}
-                {isActive && <span className="tab-line" />}
-              </>
-            )}
-          </NavLink>
-        ))}
-        <NavLink to="/calendar" viewTransition className="tab flex items-center px-1">
-          {({ isActive }) => (
-            <>
-              <CalendarIcon />
-              <span className="max-sm:sr-only">{t.calendar}</span>
-              {isActive && <span className="tab-line" />}
-            </>
-          )}
-        </NavLink>
-        {/* Narrow screens have no room for these here. They are on home. */}
-        <div className="ml-auto flex items-center gap-x-5 max-sm:hidden">
-          <Download className="max-lg:hidden" />
+        <nav aria-label={t.mainMenu} className="tabs">
+          {tabs.map(({ key, to, on }) => {
+            const here = on.test(pathname)
+            return (
+              <Link key={key} to={to} viewTransition aria-current={here ? 'page' : undefined} className={`tab ${key === 'home' ? 'sm:hidden' : ''}`}>
+                <TabIcon of={key} />
+                {t[key]}
+                {here && <span className="tab-line" />}
+              </Link>
+            )
+          })}
+        </nav>
+        <div className="flex items-center gap-x-5 sm:ml-auto">
+          <Download className="sm:max-lg:hidden" />
           <BellButton />
           <ThemeButton />
-          <Account className="max-md:hidden" />
+          <Account />
         </div>
-      </nav>
-      <main tabIndex={-1} className="flex-1 overflow-x-clip px-(--gutter) pt-10 pb-20 outline-none sm:pt-16">
-        <Stale className="mb-6" />
-        <Freshness className="mb-6" />
+      </header>
+      <main tabIndex={-1} className="flex-1 overflow-x-clip px-(--gutter) pt-8 pb-20 outline-none sm:pt-12">
+        <Stale className="mb-8" />
+        <Freshness className="mb-8" />
         {children}
       </main>
+      <Footer />
     </div>
   )
 }
 
-/** The one layout in cue: when (or what kind) on the left, the thing itself on the right. */
-export function Row({ left, children, className = '' }: { left: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <div className={`grid gap-x-10 gap-y-3 sm:grid-cols-[minmax(9rem,16rem)_minmax(0,44rem)] ${className}`}>
-      <div>{left}</div>
-      <div className="min-w-0">{children}</div>
-    </div>
-  )
-}
-
-/** On the way to or from its own page, an item's title and date move instead of disappearing.
- *  Use it once per item on a page: two elements with one name cancel the whole transition. */
-export function useMoving(item: Item): (part: 'title' | 'when') => { viewTransitionName: string } | undefined {
-  const moving = useViewTransitionState(`/${item.section}/${item.id}`)
-  return (part) => (moving ? { viewTransitionName: `item-${part}` } : undefined)
-}
-
-/** An item's title, large when it leads the page. */
-export function Title({ item, big, as: Tag }: { item: Item; big: boolean; as: 'h1' | 'h2' | 'h3' }) {
-  const moving = useMoving(item)
-  return (
-    <Tag className={big ? 'display font-semibold' : 'text-xl font-semibold'} style={moving('title')}>
-      {Tag === 'h1' ? (
-        item.title
-      ) : (
-        <Link to={`/${item.section}/${item.id}`} viewTransition className="cover">
-          {item.title}
-        </Link>
-      )}
-    </Tag>
-  )
-}
-
-export function When({ item, big = false }: { item: Item; big?: boolean }) {
+function Footer() {
   const t = useText()
-  const { now } = useApp()
-  const what = item.over ? null : nextLabel(item, t)
-  const d = item.over ? null : item.deadline
-  const moving = useMoving(item)
-  const flag = d && warning(d, t)
+  const { feed, toggleLang } = useApp()
   return (
-    <p style={moving('when')}>
-      <span className={big ? 'display mb-1 block font-light' : 'block text-xl'}>{whenWords(item, now, t)}</span>
-      {what && <span className="mr-2.5">{what}</span>}
-      <span className="inline-block text-soft">{whenExact(item, now, t)}</span>
-      {flag && <span className="flag">{flag}</span>}
-    </p>
+    <footer className="footer flex flex-wrap items-center justify-between gap-x-8 gap-y-2 border-t border-line px-(--gutter) py-5 text-[0.9375rem] text-soft">
+      {feed?.freshness?.checkedAt ? <CheckedAt /> : feed?.readAt ? <p>{t.readAt(exact({ ms: feed.readAt, hasTime: true }, t.locale))}</p> : <span />}
+      <button type="button" className="link" onClick={toggleLang}>
+        {t.otherLanguage}
+      </button>
+    </footer>
+  )
+}
+
+/** The name of a page, and what belongs next to it. */
+export function Heading({ children, beside }: { children: ReactNode; beside?: ReactNode }) {
+  return (
+    <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 sm:mb-10">
+      <h1 className="display">{children}</h1>
+      {beside}
+    </div>
   )
 }
 
 export function NewMark() {
-  return <span className="mr-2 new-mark rounded-sm px-1.5 py-0.5 text-sm font-semibold">{useText().isNew}</span>
-}
-
-/** Under a title: which course it is for, or where it is. */
-export function Context({ item, fresh }: { item: Item; fresh: boolean }) {
-  return (
-    <p className="mt-2">
-      {fresh && <NewMark />}
-      <span className="text-soft">{item.context}</span>
-    </p>
-  )
+  return <span className="new-mark">{useText().isNew}</span>
 }
 
 /** What could not be read in a part, so a short list is never mistaken for the whole of it. */
@@ -243,17 +215,19 @@ export function Incomplete({ section }: { section: Section }) {
         ? [t.partMissing[section]]
         : []
   return lines.map((line) => (
-    <p key={line} role="status" className="mt-6 font-semibold">
+    <p key={line} role="status" className="notice mt-6">
       {line}
     </p>
   ))
 }
 
 /** Nothing ahead in a part. Only says so when everything in it was read. */
-export function Nothing({ section }: { section: Section }) {
+export function Nothing({ section }: { section: Section | 'opportunities' }) {
   const t = useText()
   const { feed } = useApp()
-  if (!feed || (section === 'projects' ? feed.incomplete.length > 0 : feed.problems.includes(section))) return null
+  if (!feed) return null
+  const unread = section === 'projects' ? feed.incomplete : feed.problems.filter((p) => p === section || (section === 'opportunities' && (p === 'events' || p === 'hackathons')))
+  if (unread.length > 0) return null
   return (
     <p className="text-soft">
       {section === 'projects' && !feed.connected ? t.notConnected : t.nothing[section]}
