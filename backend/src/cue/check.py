@@ -24,7 +24,15 @@ from cue.extract import (
     log_run,
     previous_extraction,
 )
-from cue.fetch import CourseResult, FetchReport, Log, fetch, read_json, write_json
+from cue.fetch import (
+    CourseResult,
+    FetchReport,
+    Log,
+    fetch,
+    hidden_projects,
+    read_json,
+    write_json,
+)
 from cue.moodle import (
     FunctionNotAllowedError,
     InvalidTokenError,
@@ -280,6 +288,13 @@ def _notification_summary(events: list[tuple[str, ChangeEvent]]) -> tuple[str, s
     return title, "\n".join(lines)
 
 
+def notifiable(
+    events: list[tuple[str, ChangeEvent]], hidden: set[str]
+) -> list[tuple[str, ChangeEvent]]:
+    """New events worth an alert: none about a project hidden with `cue hide`."""
+    return [(c, e) for c, e in events if not (e.project_id and e.project_id in hidden)]
+
+
 def check(
     client: MoodleClient,
     data_dir: Path,
@@ -476,8 +491,9 @@ def check(
         data_dir, checked_at=started_iso, full_fetch_at=full_at, pending=report.pending_extract
     )
 
-    if notify and report.all_new_events:
-        ntitle, nbody = _notification_summary(report.all_new_events)
+    to_notify = notifiable(report.all_new_events, hidden_projects(data_dir))
+    if notify and to_notify:
+        ntitle, nbody = _notification_summary(to_notify)
         notifier(ntitle, nbody)
 
     return report

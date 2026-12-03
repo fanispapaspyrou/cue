@@ -1,4 +1,5 @@
-"""Command line entry point: fetch, extract, check, changes, schedule, skip, serve, publish."""
+"""Command line entry point: fetch, extract, check, changes, schedule, skip, hide, serve, publish,
+eval."""
 
 from __future__ import annotations
 
@@ -531,6 +532,35 @@ def cmd_skip(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_hide(args: argparse.Namespace) -> int:
+    from cue.extract import course_dirs
+    from cue.fetch import hidden_projects, set_hidden
+    from cue.serve import _safe_read
+
+    data_dir = _resolve_data_dir(args.data_dir, args.env_file)
+    if args.project and not args.undo:
+        known = {
+            str(p.get("id"))
+            for d in course_dirs(data_dir)
+            for p in _safe_read(d).get("projects") or []
+        }
+        for pid in args.project:
+            if pid.strip() and pid.strip() not in known:
+                print(
+                    f"warning: no current project has id {pid!r} (hidden anyway)", file=sys.stderr
+                )
+    ids = (
+        set_hidden(data_dir, args.project, hide=not args.undo)
+        if args.project
+        else hidden_projects(data_dir)
+    )
+    if not ids:
+        print("No hidden projects.")
+    for pid in sorted(ids):
+        print(f"hidden: {pid}")
+    return EXIT_OK
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     from cue.evaluate import evaluate
 
@@ -662,6 +692,13 @@ def build_parser() -> argparse.ArgumentParser:
     sk.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
     sk.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
     sk.set_defaults(func=cmd_skip)
+
+    hd = sub.add_parser("hide", help="Never show or publish these projects (ids from the app URL)")
+    hd.add_argument("project", nargs="*", help="project ids (none: list hidden ones)")
+    hd.add_argument("--undo", action="store_true", help="show these projects again")
+    hd.add_argument("--data-dir", help="data folder (default: CUE_DATA_DIR or ./data)")
+    hd.add_argument("--env-file", default=".env", help="path to .env (default ./.env)")
+    hd.set_defaults(func=cmd_hide)
 
     ev = sub.add_parser("eval", help="Score extraction.json against data/eval_labels.json")
     ev.add_argument("--labels", help="labels file (default: <data>/eval_labels.json)")

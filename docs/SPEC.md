@@ -401,6 +401,13 @@ What was built (2026-12-03, by Antigravity, reviewed and fixed here):
   hosted API serves prompt version 2's fields. Apply it (`supabase db push`) before the next
   `cue publish`: publishing to a database without these columns fails. Local `cue serve` fills the
   same defaults for version 1 data, so both APIs return the same project shape.
+- `cue hide <project id>` (2026-12-04; `--undo`, no id lists them): `data/hidden_projects.json`.
+  A hidden project is never served by `cue serve` or published, its change events are dropped,
+  and `cue publish` deletes its already published projects and changes rows. For a past or wrong
+  item the model keeps listing (first use: InfIntro's past Unix `date` exercise). The id is the one
+  in the app's `/projects/<id>` URL. `cue eval` still scores the raw extraction.
+  `cue check --notify` sends no alert about a hidden project. Limit: if a later run leaves the
+  project out and a still later one lists it under a new title, it gets a new id and shows again.
 - `cue publish` / `cue check --publish` (`backend/src/cue/publish.py`, `supabase.py`). It refuses
   to publish when no course is extracted (that would delete every hosted course and, by cascade,
   the change history). Redaction also covers `source_id`, file URLs (a student number in a file

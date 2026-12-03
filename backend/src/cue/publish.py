@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cue.fetch import hidden_projects
 from cue.moodle import REDACTED, strip_token
 from cue.serve import (
     CHANGE_COLUMNS,
@@ -29,7 +30,7 @@ from cue.serve import (
     build_hand_written,
     build_status,
 )
-from cue.supabase import SupabaseClient
+from cue.supabase import SupabaseClient, _quote_in_value
 
 
 class PublishError(Exception):
@@ -548,6 +549,17 @@ def publish(
         payload.changes,
         delete_missing=False,
     )
+    # The change log is never pruned, except for projects the user hid with `cue hide`.
+    hidden = sorted(hidden_projects(data_dir))
+    if hidden:
+        quoted = ",".join(_quote_in_value(h) for h in hidden)
+        rows = client.select_all(
+            "changes",
+            params={"select": "id", "project_id": f"in.({quoted})", "order": "id.asc"},
+        )
+        if rows:
+            client.delete_ids("changes", "project_id", hidden)
+            report.tables["changes"].deleted += len(rows)
 
     if courses_to_delete:
         client.delete_ids("courses", "id", courses_to_delete)

@@ -93,6 +93,10 @@ class FakeSupabaseStore:
                     since_iso = qs["detected"][0].removeprefix("gte.")
                     since_dt = datetime.fromisoformat(since_iso)
                     rows = [r for r in rows if datetime.fromisoformat(r["detected"]) >= since_dt]
+                if "project_id" in qs:
+                    raw_in = qs["project_id"][0].removeprefix("in.(").removesuffix(")")
+                    wanted_p = {x.strip('"') for x in raw_in.split(",") if x}
+                    rows = [r for r in rows if r.get("project_id") in wanted_p]
                 if "course_id" in qs:
                     raw_in = qs["course_id"][0].removeprefix("in.(").removesuffix(")")
                     wanted = {int(x) for x in raw_in.split(",") if x}
@@ -795,3 +799,68 @@ def test_local_serve_never_returns_rejected_items(tmp_path: Path) -> None:
     res = TestClient(create_app(tmp_path, allowed_hosts=["testserver"])).get("/api/courses")
     assert res.status_code == 200
     assert "rejected" not in res.json()[0]
+
+
+@respx.mock
+def test_hidden_project_is_not_shown_published_or_in_changes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cdir = _course_dir(tmp_path)
+    prev = _base_extraction()
+    second = json.loads(json.dumps(prev["projects"][0]))
+    second["title"] = "Άσκηση 01 (εντολή date)"
+    ext = {**prev, "projects": [*prev["projects"], second]}
+    write(cdir / "extraction.json", ext)
+    ids = [p["id"] for p in build_publish_payload(tmp_path).projects]
+    assert len(ids) == 2
+    old_id = next(p["id"] for p in build_publish_payload(tmp_path).projects if "date" in p["title"])
+    moved = json.loads(json.dumps(ext))
+    moved["projects"][1]["deadlines"][0]["due"] = "2026-12-20T23:59"
+    append_changes(cdir, prev["course"], diff_extractions(ext, moved), token=MOODLE_TOKEN)
+
+    store = FakeSupabaseStore(expected_key=SECRET_KEY)
+    respx.route(url__startswith=f"{SUPABASE_URL}/rest/v1/").mock(side_effect=store.handler)
+    client = SupabaseClient(SUPABASE_URL, secret_key=SECRET_KEY)
+    try:
+        publish(client, tmp_path)
+        assert old_id in store.tables["projects"]
+        assert any(c.get("project_id") == old_id for c in build_publish_payload(tmp_path).changes)
+
+        assert main(["hide", old_id, "--data-dir", str(tmp_path)]) == 0
+        assert f"hidden: {old_id}" in capsys.readouterr().out
+        payload = build_publish_payload(tmp_path)
+        assert [p["id"] for p in payload.projects] != ids
+        assert all(c.get("project_id") != old_id for c in payload.changes)
+        report = publish(client, tmp_path)
+        assert report.tables["projects"].deleted == 1
+        assert old_id not in store.tables["projects"]
+        assert all(c.get("project_id") != old_id for c in store.tables["changes"].values())
+        assert report.tables["changes"].deleted >= 1
+        assert publish(client, tmp_path).changed_rows == 0  # idempotent once cleaned
+        local = TestClient(create_app(tmp_path, allowed_hosts=["testserver"]))
+        titles = [p["title"] for p in local.get("/api/courses").json()[0]["projects"]]
+        assert titles == [prev["projects"][0]["title"]]
+
+        assert main(["hide", old_id, "--undo", "--data-dir", str(tmp_path)]) == 0
+        assert "No hidden projects." in capsys.readouterr().out
+        assert len(build_publish_payload(tmp_path).projects) == 2
+    finally:
+        client.close()
+
+
+def test_hide_ignores_empty_ids_and_warns_about_unknown_ones(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cue.fetch import hidden_projects
+
+    cdir = _course_dir(tmp_path)
+    write(cdir / "extraction.json", _base_extraction())
+    write(tmp_path / "hidden_projects.json", ["", "  "])
+    assert hidden_projects(tmp_path) == set()  # a hand-edited empty id hides nothing
+    assert main(["hide", "", "nope123", "--data-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr()
+    assert "no current project has id 'nope123'" in out.err
+    assert hidden_projects(tmp_path) == {"nope123"}
+    changes_ids = [c["id"] for c in build_publish_payload(tmp_path).changes]
+    assert build_publish_payload(tmp_path).projects  # nothing real was hidden
+    assert changes_ids == [c["id"] for c in build_publish_payload(tmp_path).changes]
