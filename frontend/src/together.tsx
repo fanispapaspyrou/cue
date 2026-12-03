@@ -7,9 +7,9 @@ import type { Person } from './types'
 type Step = { at: 'closed' } | { at: 'list' } | { at: 'join'; groupId: string } | { at: 'start' }
 
 /** Find a team, or people to go with. One button until you ask for more. */
-export function Together({ itemId, event }: { itemId: string; event: boolean }) {
+export function Together({ itemId, aliases = [], event }: { itemId: string; aliases?: string[]; event: boolean }) {
   const t = useText()
-  const { signedIn, me, setMe, groups, joined, started, join, start, leave } = useGroups(itemId)
+  const { signedIn, me, setMe, groups, joined, started, join, start, leave } = useGroups(itemId, aliases)
   const navigate = useNavigate()
   const location = useLocation() as { pathname: string; state: { finding?: boolean } | null }
   // Back from signing in: carry on where you were.

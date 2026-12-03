@@ -1,16 +1,21 @@
 import type { Data } from './feed'
 import { parseWall } from './time'
-import type { AthensEvent, Course, Group, Hackathon } from './types'
+import type { AthensEvent, ChangeEvent, Course, Group, Hackathon, Status } from './types'
 
-/** A list from the API, or null when that part of the API does not exist yet. */
-async function get(name: string): Promise<unknown[] | null> {
-  const res = await fetch(`/api/${name}`, { cache: 'no-store', signal: AbortSignal.timeout(15_000) })
+/** JSON from the API, or null when that part of the API does not exist yet. */
+async function getJson(path: string): Promise<unknown> {
+  const res = await fetch(`/api/${path}`, { cache: 'no-store', signal: AbortSignal.timeout(15_000) })
   // A static host answers unknown paths with index.html: that is also "does not exist".
   const isJson = res.headers.get('content-type')?.includes('json') ?? false
   if (res.status === 404 || (res.ok && !isJson)) return null
-  if (!res.ok) throw new Error(`GET /api/${name}: ${res.status}`)
-  const list: unknown = await res.json()
-  if (!Array.isArray(list)) throw new Error(`GET /api/${name}: not a list`)
+  if (!res.ok) throw new Error(`GET /api/${path}: ${res.status}`)
+  return res.json()
+}
+
+/** A list from the API, or null when that part of the API does not exist yet. */
+async function get(path: string): Promise<unknown[] | null> {
+  const list = await getJson(path)
+  if (list !== null && !Array.isArray(list)) throw new Error(`GET /api/${path}: not a list`)
   return list
 }
 
@@ -54,6 +59,38 @@ export function readHackathon(x: unknown): Hackathon | null {
   return { ...rest, apply_by: text(raw.apply_by) || null, team: text(raw.team), prize: text(raw.prize) }
 }
 
+const iso = (x: unknown) => (typeof x === 'string' && !Number.isNaN(Date.parse(x)) ? x : null)
+
+/** Null when it cannot be shown: no id, no kind, or no time it was found. */
+export function readChange(x: unknown): ChangeEvent | null {
+  if (!isRaw(x) || !text(x.id) || !text(x.kind) || !iso(x.detected)) return null
+  const source = isRaw(x.source) ? x.source : {}
+  const course = isRaw(x.course) ? x.course : {}
+  return {
+    id: text(x.id),
+    detected: text(x.detected),
+    category: x.category === 'project' ? 'project' : 'raw',
+    kind: text(x.kind),
+    title: text(x.title),
+    summary: text(x.summary),
+    source: { source_id: text(source.source_id), title: text(source.title), url: text(source.url) },
+    before: x.before ?? null,
+    after: x.after ?? null,
+    course: { id: typeof course.id === 'number' ? course.id : 0, shortname: text(course.shortname) },
+    ...(text(x.project_id) && { project_id: text(x.project_id) }),
+  }
+}
+
+export function readStatus(x: unknown): Status | null {
+  if (!isRaw(x)) return null
+  const result = x.last_result
+  return {
+    last_check: iso(x.last_check),
+    last_attempt: iso(x.last_attempt),
+    last_result: result === 'ok' || result === 'partial' || result === 'failed' ? result : null,
+  }
+}
+
 function readGroup(x: unknown): Group | null {
   if (!isRaw(x) || !text(x.id) || !text(x.item_id) || !Array.isArray(x.people)) return null
   const people = x.people.filter(isRaw).map((p) => ({ name: text(p.name), contact: text(p.contact) }))
@@ -65,9 +102,9 @@ function readGroup(x: unknown): Group | null {
 export async function loadData(before: Data | null): Promise<Data> {
   const problems: Data['problems'] = []
 
-  async function optional<T>(name: 'events' | 'hackathons' | 'groups', read: (x: unknown) => T | null, old: T[]) {
+  async function optional<T>(name: Data['problems'][number], read: (x: unknown) => T | null, old: T[], path: string = name) {
     try {
-      const raw = (await get(name)) ?? []
+      const raw = (await get(path)) ?? []
       const good = raw.map(read).filter((x) => x !== null)
       if (good.length < raw.length) problems.push(name)
       return good
@@ -77,13 +114,17 @@ export async function loadData(before: Data | null): Promise<Data> {
     }
   }
 
-  const [courses, events, hackathons, groups] = await Promise.all([
+  const [courses, events, hackathons, groups, changes, status] = await Promise.all([
     get('courses') as Promise<Course[] | null>,
     optional('events', readEvent, before?.events ?? []),
     optional('hackathons', readHackathon, before?.hackathons ?? []),
     optional('groups', readGroup, before?.groups ?? []),
+    // A month: home shows the last week, a project page everything that month.
+    optional('changes', readChange, before?.changes ?? [], 'changes?since=30d'),
+    // Without it the app cannot tell how old the data is, so it says nothing rather than guess.
+    getJson('status').then(readStatus, () => before?.status ?? null),
   ])
   // Courses that were there a moment ago did not stop existing.
   if (courses === null && before?.courses) throw new Error('the backend went away')
-  return { courses, events, hackathons, groups, problems }
+  return { courses, events, hackathons, groups, changes, status, problems }
 }

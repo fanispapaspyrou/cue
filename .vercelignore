@@ -1,0 +1,25 @@
+# `vercel deploy` from a laptop uploads local files, git-ignored ones too: keep secrets,
+# copyrighted course data and agent setup off Vercel.
+.env
+.env.*
+!.env.example
+data/
+backend/data/
+backend/cache/
+frontend/e2e/.data/
+.claude/
+CLAUDE.md
+AGENTS.md
+.mcp.json
+
+node_modules/
+dist/
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+test-results/
+playwright-report/
+.impeccable/
+.DS_Store

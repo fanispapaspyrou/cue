@@ -63,13 +63,14 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 
 | | Now | Needs |
 |---|---|---|
-| Projects | Real, from `extraction.json` through Vite (`vite.config.ts`) | FastAPI `GET /api/courses` |
+| Projects | Real, from `cue serve` (`GET /api/courses`). Vite proxies `/api` to it in dev, and reads `backend/data` itself only when it is not running (`vite.config.ts`) | Hosting (Phase 5) |
 | Events, hackathons | Empty, unless you write the two files above | A source, then two endpoints |
 | Find a team, find people | Shows groups from `GET /api/groups` (none yet). Yours stays in this browser (`src/groups.ts`); the UI says so | Accounts and a shared store |
 | Login | Only needed to join or start a team. Takes an aueb.gr email and remembers it in this browser (`src/session.ts`). **It protects nothing**: the address is not checked, and the page says so | A server that emails a sign-in link, and checks the session on every API call |
 | Delete account | Deletes your email, name, contact and teams from this browser, the only place they are (`src/session.ts`) | `DELETE /api/me`, called first, once the server has accounts |
 | Announcements | "New" marks, and notifications while cue is open. Every 5 minutes it re-reads the backend's files, not Moodle: nothing new appears until `cue fetch` and `cue extract` run again | Scheduled runs, and web push for when cue is closed |
-| Change log | Not shown yet. The backend writes it since Phase 3 (shape below) | Vite or FastAPI serving each course's `changes.json` |
+| Change log | Real, from `GET /api/changes?since=30d`: "What changed" on a project page, "Changed this week" on home, everything on `/changes` (`src/changes.tsx`). Seen state stays in this browser | A shared "seen" per student (Phase 5) |
+| Freshness | Real, from `GET /api/status`: "Moodle checked 12 minutes ago", and a warning when the last check failed or is over 2 hours old | — |
 
 ## Proposed API (to agree)
 
@@ -80,8 +81,12 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 - `GET /api/groups`, `POST /api/groups`, `POST` and `DELETE /api/groups/ID/me`: `Group` in
   `src/types.ts`. Only send `contact` to people who are in the group.
 - `DELETE /api/me`: deletes the account, its groups and its place in other people's groups.
-- Projects have no id, so the UI derives one from the course id and the title. If a re-run rewords a
-  title, the project looks new and loses its team. A stable id from the backend would fix that.
+- `GET /api/changes?since=30d&course=ID`: change log events (shape below), newest first, plus
+  `course: {id, shortname}` and, for project events, `project_id`.
+- `GET /api/status`: `last_check`, `last_full_fetch`, `last_attempt`, `last_result`
+  (`ok`/`partial`/`failed`), `last_error`, `pending_extract`.
+- Projects carry a stable `id` that survives rewording and renaming. Data from before it had none:
+  the UI then derives one from the course id and the title.
 
 ## Data the backend produces today
 

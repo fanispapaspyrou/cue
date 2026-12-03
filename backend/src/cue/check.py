@@ -198,6 +198,20 @@ def _save_check_state(
     write_json(path, state, "")
 
 
+def record_check_result(data_dir: Path, *, at: str, result: str, error: str = "") -> None:
+    """How the last `cue check` ended ("ok", "partial" or "failed"), for `cue serve`'s status.
+    `error` must already be redacted."""
+    path = data_dir / "check_state.json"
+    state: dict[str, Any] = read_json(path, {})
+    state["last_attempt"] = at
+    state["last_result"] = result
+    if error:
+        state["last_error"] = error
+    else:
+        state.pop("last_error", None)
+    write_json(path, state, "")
+
+
 def mark_pending(data_dir: Path, course_ids: Iterable[int]) -> None:
     """Queue courses for the next `cue check` to extract (e.g. after a manual `cue fetch`)."""
     ids = set(course_ids)

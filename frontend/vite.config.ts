@@ -38,9 +38,22 @@ function readCourses(): object[] | null {
   })
 }
 
-/** Stands in for the future API on localhost, and is never part of a build. Courses come from `cue
- *  extract`, events and hackathons from files you write. What does not exist is a 404. */
+/** Where `cue serve` listens. Set CUE_API to use another port (the e2e tests do). */
+const cueApi = process.env.CUE_API ?? 'http://127.0.0.1:8765'
+
+/** Hands /api to `cue serve`, and is never part of a build. When `cue serve` is not running, it
+ *  reads backend/data itself as a fallback: courses from `cue extract`, events and hackathons from
+ *  files you write. The change log and status need `cue serve`. What does not exist is a 404. */
 function localApi(): Plugin {
+  const proxy: Connect.NextHandleFunction = (req, res, next) => {
+    fetch(new URL(req.originalUrl ?? req.url ?? '/', cueApi), { signal: AbortSignal.timeout(15_000) })
+      .then(async (answer) => {
+        res.statusCode = answer.status
+        res.setHeader('Content-Type', answer.headers.get('content-type') ?? 'application/json')
+        res.end(Buffer.from(await answer.arrayBuffer()))
+      })
+      .catch(() => next()) // not running: fall back to reading the files
+  }
   const serve = (read: () => unknown): Connect.NextHandleFunction => (_req, res) => {
     const data = read()
     res.setHeader('Content-Type', 'application/json')
@@ -55,6 +68,7 @@ function localApi(): Plugin {
     return Array.isArray(data) ? data : undefined
   }
   const use = ({ middlewares }: { middlewares: Connect.Server }) => {
+    middlewares.use('/api', proxy)
     middlewares.use('/api/courses', serve(readCourses))
     middlewares.use('/api/events', serve(list('events')))
     middlewares.use('/api/hackathons', serve(list('hackathons')))

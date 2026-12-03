@@ -119,7 +119,7 @@ test('fits narrow screens in Greek, the longer language', async ({ page }) => {
   // 640, 768 and 1024 are where the top bar gains the icons, the account link and the download button.
   for (const width of [320, 640, 768, 1024]) {
     await page.setViewportSize({ width, height: 640 })
-    for (const path of ['/', '/projects', '/events', '/hackathons/city-hack', '/calendar', '/login', '/account']) {
+    for (const path of ['/', '/projects', '/projects/db-shop', '/changes', '/events', '/hackathons/city-hack', '/calendar', '/login', '/account']) {
       await page.goto(path)
       await expect(page.locator('h1')).toBeAttached()
       await page.evaluate(() => document.fonts.ready)
@@ -159,4 +159,23 @@ test('is white on any device, and dark mode survives quick presses', async ({ pa
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Dark mode' }).dispatchEvent('click')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 24, 28)')
+})
+
+test('says so when Moodle has not been checked for hours, or the last check failed', async ({ page }) => {
+  const now = new Date()
+  await page.clock.setFixedTime(now)
+  const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString()
+  await page.route('**/api/status', (r) => r.fulfill({ json: { last_check: hoursAgo(3), last_attempt: hoursAgo(3), last_result: 'ok' } }))
+  await page.goto('/')
+  await expect(page.getByRole('status').filter({ hasText: 'Moodle was last checked 3 hours ago. Dates may be out of date.' })).toBeVisible()
+  await page.route('**/api/status', (r) => r.fulfill({ json: { last_check: hoursAgo(1.5), last_attempt: hoursAgo(0.5), last_result: 'failed' } }))
+  await comeBack(page)
+  await expect(page.getByText('Checking Moodle failed 30 minutes ago. Dates may be out of date.')).toBeVisible()
+  await page.goto('/projects')
+  await expect(page.getByText('Checking Moodle failed 30 minutes ago.', { exact: false })).toBeVisible()
+  // Fresh: only the quiet line at the bottom.
+  await page.route('**/api/status', (r) => r.fulfill({ json: { last_check: hoursAgo(0.2), last_attempt: hoursAgo(0.2), last_result: 'ok' } }))
+  await page.goto('/')
+  await expect(page.getByText('Moodle checked 12 minutes ago')).toBeVisible()
+  await expect(page.getByText('Dates may be out of date')).toHaveCount(0)
 })

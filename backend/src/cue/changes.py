@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from cue.extract import MIN_QUOTE, course_dirs, normalise
+from cue.extract import MIN_QUOTE, course_dirs, match_projects, normalise, project_id
 from cue.fetch import (
     FileRef,
     clean_text,
@@ -73,8 +73,10 @@ class ChangeEvent:
     source: dict[str, str]
     before: Any = None
     after: Any = None
+    project_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
+        extra = {"project_id": self.project_id} if self.project_id else {}
         return {
             "id": self.id,
             "detected": self.detected,
@@ -85,6 +87,7 @@ class ChangeEvent:
             "source": self.source,
             "before": self.before,
             "after": self.after,
+            **extra,
         }
 
 
@@ -101,6 +104,7 @@ def make_event(
     before: Any = None,
     after: Any = None,
     id_key: Any = None,
+    project_id: str | None = None,
 ) -> ChangeEvent:
     """Create a ChangeEvent with a deterministic id (independent of detected time and URL)."""
     payload = (
@@ -124,6 +128,7 @@ def make_event(
         },
         before=before,
         after=after,
+        project_id=project_id,
     )
 
 
@@ -1079,12 +1084,21 @@ def diff_extractions(
     prev_projs: list[dict[str, Any]] = list(prev.get("projects") or [])
     curr_projs: list[dict[str, Any]] = list(curr.get("projects") or [])
 
-    prev_by_key = {normalise(str(p.get("title") or "")): p for p in prev_projs if p.get("title")}
-    curr_by_key = {normalise(str(p.get("title") or "")): p for p in curr_projs if p.get("title")}
+    course_id = int((curr.get("course") or {}).get("id") or 0)
+
+    def pid(p: Mapping[str, Any]) -> str:
+        return str(p.get("id") or project_id(course_id, str(p.get("title") or "")))
+
+    # The same project across runs: by id when both runs have ids, else by title or rename.
+    if all(p.get("id") for p in prev_projs + curr_projs):
+        by_id = {str(p["id"]): i for i, p in enumerate(prev_projs)}
+        pairs = {ci: by_id[str(c["id"])] for ci, c in enumerate(curr_projs) if c["id"] in by_id}
+    else:
+        pairs = match_projects(prev_projs, curr_projs)
     events: list[ChangeEvent] = []
 
-    for key in sorted(curr_by_key.keys() - prev_by_key.keys()):
-        p = curr_by_key[key]
+    for ci in sorted(set(range(len(curr_projs))) - pairs.keys()):
+        p = curr_projs[ci]
         sid, stitle, surl = _project_source(p)
         title = str(p.get("title") or "")
         events.append(
@@ -1099,12 +1113,13 @@ def diff_extractions(
                 source_url=surl,
                 before=None,
                 after={"title": title, "kind": p.get("kind")},
-                id_key=key,
+                id_key=pid(p),
+                project_id=pid(p),
             )
         )
 
-    for key in sorted(prev_by_key.keys() - curr_by_key.keys()):
-        p = prev_by_key[key]
+    for pi in sorted(set(range(len(prev_projs))) - set(pairs.values())):
+        p = prev_projs[pi]
         sid, stitle, surl = _project_source(p)
         title = str(p.get("title") or "")
         events.append(
@@ -1119,12 +1134,14 @@ def diff_extractions(
                 source_url=surl,
                 before={"title": title, "kind": p.get("kind")},
                 after=None,
-                id_key=key,
+                id_key=pid(p),
+                project_id=pid(p),
             )
         )
 
-    for key in sorted(prev_by_key.keys() & curr_by_key.keys()):
-        pp, cp = prev_by_key[key], curr_by_key[key]
+    for ci, pi in sorted(pairs.items()):
+        pp, cp = prev_projs[pi], curr_projs[ci]
+        key = str(cp.get("id") or pid(pp))  # a renamed project keeps its first id
         ptitle = str(cp.get("title") or pp.get("title") or "")
         p_deadlines = list(pp.get("deadlines") or [])
         c_deadlines = list(cp.get("deadlines") or [])
@@ -1148,6 +1165,7 @@ def diff_extractions(
                     before=None,
                     after={"what": what, "due": due, "status": d.get("status")},
                     id_key=(key, normalise(what), due),
+                    project_id=key,
                 )
             )
 
@@ -1169,6 +1187,7 @@ def diff_extractions(
                     before={"what": what, "due": due, "status": d.get("status")},
                     after=None,
                     id_key=(key, normalise(what), due),
+                    project_id=key,
                 )
             )
 
@@ -1192,6 +1211,7 @@ def diff_extractions(
                         before=p_due,
                         after=c_due,
                         id_key=(key, normalise(what), p_due, c_due),
+                        project_id=key,
                     )
                 )
             elif p_stat != c_stat:
@@ -1208,6 +1228,7 @@ def diff_extractions(
                         before=p_stat,
                         after=c_stat,
                         id_key=(key, normalise(what), p_stat, c_stat),
+                        project_id=key,
                     )
                 )
 
@@ -1235,6 +1256,7 @@ def diff_extractions(
                         before=None,
                         after=text,
                         id_key=(key, field, normalise(text)),
+                        project_id=key,
                     )
                 )
             for pi in rem_pi:
@@ -1254,6 +1276,7 @@ def diff_extractions(
                         before=text,
                         after=None,
                         id_key=(key, field, normalise(text)),
+                        project_id=key,
                     )
                 )
 
