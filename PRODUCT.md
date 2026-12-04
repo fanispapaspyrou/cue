@@ -4,7 +4,7 @@
 **cue** is a **Semester Radar + AI Brief Pack** for AUEB DMST students.
 It does not try to replace a professor's Moodle PDF — it solves three recurring weekly problems reliably:
 1. **Course & Project Map:** Which of my courses have a project, is it required or optional, when/how do I hand it in, and where is the official brief on Moodle?
-2. **AI Starter Pack:** One-click **Copy for AI** and **Download `.md`** packaging verified facts, deadlines, submission rules, and official Moodle links into a ready-to-paste brief for ChatGPT or Claude.
+2. **AI Starter Pack:** One-click **Copy for AI** packaging verified facts, deadlines, submission rules, and official Moodle links into a ready-to-paste brief for any AI chatbot.
 3. **Moodle Change Radar:** Deterministic tracking of every new file, replaced brief, edited announcement, and moved deadline — plus a unified **Opportunities** feed for Athens events and hackathons.
 
 ## Visual direction

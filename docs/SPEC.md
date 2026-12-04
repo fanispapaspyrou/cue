@@ -3,7 +3,7 @@
 ## Goal
 Gather everything about each AUEB course project into one clear page: instructions,
 deliverables, deadlines that update automatically, a log of what changed, and a one-click
-`.md` export a student can hand to any AI to be guided through the project.
+**Copy for AI** brief a student can paste into any AI chatbot to be guided through the project.
 
 ## Users
 - Now (Phase 1–4): one student (the developer) on localhost, own Moodle token. A collaborator
@@ -13,7 +13,7 @@ deliverables, deadlines that update automatically, a log of what changed, and a 
 
 ## Core flow (end state)
 fetch course data → extract project facts → detect changes → show one page per project
-→ "Download .md" for an AI assistant.
+→ "Copy for AI" for any AI chatbot.
 
 ## Phase 1 scope (done 2026-12-02): fetch only
 In scope:
@@ -451,15 +451,18 @@ What was built (2026-12-03, by Antigravity, reviewed and fixed here):
     students can hide courses they are not taking across Home, Projects, Changes and Calendar.
   - Zero-project courses (e.g. Math I, Accounting) are now shown explicitly under "No project to
     hand in" so coverage is transparent instead of vanishing silently.
-  - Home hides the 14-day `Fortnight` strip when there are no dated items in that window, and
-    surfaces recent raw Moodle updates (new files, announcements) alongside project changes.
+  - Home hides the 14-day `Fortnight` strip when there are no dated items in that window, renders
+    calm 2-line project rows (with single-column reading flow when Opportunities is empty), and
+    surfaces only high-signal changes (deadline changes and real Moodle file/announcement updates;
+    removed `(exam)` artifacts and noisy AI rule/deliverable rewordings are filtered out).
   - Project pages lead with `Required` / `Optional` pills (expandable to `obligation_basis` quotes),
-    one-click **Copy for AI** + **Download `.md`** (upgraded with an AI guide header, submission
-    rules and official Moodle brief links), a **How to hand in** block and deduplicated **Official
-    Moodle briefs** links in the sidebar. Detailed extracted checklists (`Deliverables`,
-    `Instructions`, `Rules`, `Grading`) are tucked inside a single collapsible breakdown drawer,
-    noisy course `open_questions` are dropped from project pages, and browser-only "Find a team"
-    (`Together`) is deferred on project pages until shared teams ship in Phase 5b.
+    one-click **Copy for AI** (ready to paste into any AI chatbot, with AI guide header, submission
+    rules and official Moodle brief links; the secondary `Download .md` button was removed to keep
+    one clear action), a **How to hand in** block and deduplicated **Official Moodle briefs** links
+    in the sidebar. Detailed extracted checklists (`Deliverables`, `Instructions`, `Rules`,
+    `Grading`) are tucked inside a single collapsible breakdown drawer, noisy course `open_questions`
+    are dropped from project pages, and browser-only "Find a team" (`Together`) is deferred on
+    project pages until shared teams ship in Phase 5b.
 
 One-time setup on the Supabase project (dashboard; not in a migration):
 1. Apply the migration (SQL editor, or `supabase db push` once the CLI is linked).

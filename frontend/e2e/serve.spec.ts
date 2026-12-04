@@ -18,8 +18,9 @@ test('a project page shows what changed, with the Moodle link, and "New" only on
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Βάση δεδομένων για ένα μικρό κατάστημα')
   const changed = page.locator('section', { has: page.getByRole('heading', { name: 'What changed' }) })
   await expect(changed.getByText('Deadline moved')).toBeVisible()
-  await expect(changed.getByText('New rule')).toBeVisible()
-  await expect(changed.getByText('New', { exact: true })).toHaveCount(2)
+  // Noisy AI rule rewordings are filtered out of project pages.
+  await expect(changed.getByText('New rule')).toHaveCount(0)
+  await expect(changed.getByText('New', { exact: true })).toHaveCount(1)
   await expect(changed.getByRole('link', { name: 'Open on Moodle' }).first()).toHaveAttribute('href', 'https://moodle.example/mod/forum/discuss.php?d=77')
   await page.reload()
   await expect(changed.getByText('Deadline moved')).toBeVisible()

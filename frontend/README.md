@@ -26,9 +26,11 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
 - **One row.** Date, what it is, what happens then, how long is left: in that order and in line, on every page
   (`src/rows.tsx`). It lays itself out by the room it has (container queries), so the same row works in a
   narrow column and on a phone. The date is a tile, ciel when it is on now or three days away or less.
-- **Home** is the semester radar: a 14-day strip whenever anything dated is in that window, the next
-  projects (plus an inline note for checked courses with no project), what changed this week on
-  Moodle, and the next opportunities. Each part links to the whole list.
+- **Home** is a calm semester overview: a 14-day strip whenever anything dated is in that window,
+  concise 2-line project rows (plus an inline note for checked courses with no project), only
+  high-signal changes this week (deadline changes and real Moodle uploads/announcements — noisy AI
+  rule diffs and dropped exam artifacts are hidden), and opportunities beside them when present
+  (otherwise a clean single column).
 - **Projects** includes a per-device "My courses" filter (`src/courses.tsx`) that filters Home,
   Projects, Changes and Calendar, shows `Required` / `Optional` badges directly on rows, and lists
   checked courses with no hand-in work under "No project to hand in" so coverage is never ambiguous.
@@ -38,11 +40,12 @@ Anything missing is simply empty. The made-up data in `e2e/fixtures.ts` is for t
   filters live in the address, so coming back from an event finds the same list. `/events` and `/hackathons`
   lead there; one event or hackathon keeps its own address.
 - **A project's page** leads with its `Required` / `Optional` badge (expandable to the professor's
-  quote), short summary, and primary **Copy for AI** + **Download `.md`** actions (`src/markdown.ts`).
-  Deadlines, **How to hand in**, and deduplicated **Official Moodle briefs** stay in the right
-  sidebar while you read; detailed extracted checklists (`Deliverables`, `Instructions`, `Rules`,
-  `Grading`) live inside a collapsible breakdown drawer so the page stays scannable and honest about
-  AI limits. Browser-only "Find a team" is deferred on project pages until shared teams arrive.
+  quote), short summary, and a single primary **Copy for AI** button (`src/markdown.ts`, ready to
+  paste into any AI chatbot). Deadlines, **How to hand in**, and deduplicated **Official Moodle
+  briefs** stay in the right sidebar while you read; detailed extracted checklists (`Deliverables`,
+  `Instructions`, `Rules`, `Grading`) live inside a collapsible breakdown drawer so the page stays
+  scannable and honest about AI limits. Browser-only "Find a team" is deferred on project pages
+  until shared teams arrive.
 - **White first, ciel second.** White is the page. Ciel is for what matters: what is close, "New", the main
   button, today and the open tab. Everything else is a hairline or grey. The dark mode button
   swaps white for charcoal and keeps the same ciel. White is the default, whatever the device prefers. Everything

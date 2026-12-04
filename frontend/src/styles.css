@@ -185,8 +185,59 @@
       column-gap: 1.5rem;
     }
   }
-  :is(.row, .change):first-child {
+  :is(.row, .row-compact, .change):first-child {
     border-top: 0;
+  }
+  /* Calm 2-line overview row for Home; stacks cleanly on narrow phones so Greek labels never cramp titles. */
+  .row-compact {
+    position: relative;
+    display: grid;
+    grid-template: 'tile main' auto 'tile when' auto / 3.25rem minmax(0, 1fr);
+    gap: 0.25rem 1rem;
+    padding-block: 0.9375rem;
+    border-top: 1px solid var(--line);
+    @container (width >= 30rem) {
+      grid-template: 'tile main when' auto / 3.25rem minmax(0, 1fr) auto;
+      align-items: center;
+      column-gap: 1.25rem;
+    }
+  }
+  .row-compact-plain {
+    grid-template: 'main' auto 'when' auto / minmax(0, 1fr);
+    @container (width >= 30rem) {
+      grid-template: 'main when' auto / minmax(0, 1fr) auto;
+      align-items: baseline;
+    }
+  }
+  .row-compact > .tile {
+    grid-area: tile;
+  }
+  .row-compact-main {
+    grid-area: main;
+    min-width: 0;
+  }
+  .row-compact-when {
+    grid-area: when;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.625rem;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    @container (width >= 30rem) {
+      flex-direction: column;
+      align-items: flex-end;
+      text-align: right;
+    }
+  }
+  .row-compact-what {
+    color: var(--soft);
+  }
+  .row-at {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
   .row > .tile {
     grid-area: tile;
@@ -844,7 +895,7 @@
     text-underline-offset: 0.25em;
   }
   .link:hover,
-  :is(.row, .change):hover .cover {
+  :is(.row, .row-compact, .change):hover .cover {
     text-decoration-color: currentColor;
   }
   /* The title's link covers its whole row, so there is nothing to aim for. */

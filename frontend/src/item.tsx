@@ -3,7 +3,7 @@ import { Link, useLocation, useParams } from 'react-router'
 import { isSoon } from './agenda'
 import { ProjectChanges } from './changes'
 import { courseName, daysLeft, isUnsure, type Item, nextLabel, type Section, timeLeft } from './feed'
-import { copyMarkdown, download, place, projectBriefs, toMarkdown, webUrl } from './markdown'
+import { copyMarkdown, place, projectBriefs, toMarkdown, webUrl } from './markdown'
 import { say } from './note'
 import type { Opportunity } from './opportunities'
 import { NotReady, Page } from './parts'
@@ -109,7 +109,7 @@ function Body({ item }: { item: Item }) {
   )
 }
 
-/** Hero actions: one-click Copy for AI and Download .md. */
+/** Hero action: one-click Copy for AI. */
 function AiPackActions({ project, course }: { project: Project; course: Course }) {
   const t = useText()
   const [copied, setCopied] = useState(false)
@@ -123,43 +123,35 @@ function AiPackActions({ project, course }: { project: Project; course: Course }
 
   const onCopy = async () => {
     const ok = await copyMarkdown(toMarkdown(project, course, t))
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current)
+      timer.current = null
+    }
     if (!ok) {
+      setCopied(false)
       say(t.copyFailed)
       return
     }
     setCopied(true)
     say(t.copiedToast)
-    if (timer.current !== null) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setCopied(false), 2200)
   }
 
   return (
     <div className="ai-pack mt-7">
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="button inline-flex items-center gap-2" onClick={() => void onCopy()}>
-          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-            {copied ? (
-              <path d="M5 12.5 9.5 17 19 7.5" />
-            ) : (
-              <>
-                <rect x="9" y="9" width="11" height="11" rx="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </>
-            )}
-          </svg>
-          {copied ? t.copiedForAi : t.copyForAi}
-        </button>
-        <button
-          type="button"
-          className="button plain inline-flex items-center gap-2"
-          onClick={() => download(project.title, toMarkdown(project, course, t))}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16" />
-          </svg>
-          {t.downloadMd}
-        </button>
-      </div>
+      <button type="button" className="button inline-flex items-center gap-2" onClick={() => void onCopy()}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          {copied ? (
+            <path d="M5 12.5 9.5 17 19 7.5" />
+          ) : (
+            <>
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </>
+          )}
+        </svg>
+        {copied ? t.copiedForAi : t.copyForAi}
+      </button>
       <p className="mt-2.5 max-w-[58ch] text-base text-soft">{t.aiPackHint}</p>
     </div>
   )
@@ -345,10 +337,10 @@ function ProjectBreakdown({ project }: { project: Project }) {
   return (
     <details className="breakdown">
       <summary className="breakdown-summary" aria-label={`${t.extractedBreakdown} (${total})`}>
-        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <span className="text-xl font-semibold">{t.extractedBreakdown}</span>
+        <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xl font-semibold">
+          <span>{t.extractedBreakdown}</span>
           <span className="text-[0.9375rem] font-normal text-soft tabular-nums">({total})</span>
-        </span>
+        </h2>
         <svg viewBox="0 0 24 24" aria-hidden="true" className="chevron" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
           <path d="m6 9.5 6 6 6-6" />
         </svg>

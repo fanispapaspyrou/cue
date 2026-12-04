@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { expect, type Page, test } from './setup'
 
 const isoIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
@@ -132,7 +131,7 @@ test('joining a team on an opportunity asks who you are once, shows contacts, su
   await expect(page.getByRole('button', { name: /^Join: Σοφία/ })).toBeVisible()
 })
 
-test('real data: obligation, hand-in, official briefs, breakdown drawer, incomplete courses and .md export', async ({ page }) => {
+test('real data: obligation, hand-in, official briefs, breakdown drawer, incomplete courses and Copy for AI', async ({ page }) => {
   const enriched = {
     ...project('Real project', 4),
     obligation: 'required',
@@ -157,14 +156,8 @@ test('real data: obligation, hand-in, official briefs, breakdown drawer, incompl
   await breakdown.getByText('A rule').click()
   await expect(breakdown.getByText('«exact words»')).toBeVisible()
   await expect(breakdown.getByRole('link', { name: 'Open on Moodle' })).toHaveAttribute('href', 'https://example.com/post')
-  const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Download .md' }).click()
-  const file = await download
-  expect(file.suggestedFilename()).toBe('Real project.md')
-  const md = readFileSync(await file.path(), 'utf8')
-  expect(md).toContain('> exact words')
-  expect(md).toContain('Guide for AI assistant')
-  // Copy for AI writes to clipboard and shows confirmation, and falls back cleanly on error.
+  // Only Copy for AI is shown in the project page (no Download .md button), with clipboard feedback and error fallback.
+  await expect(page.locator('main').getByRole('button', { name: /Download|\.md/ })).toHaveCount(0)
   await page.evaluate(() => {
     const copied: string[] = []
     Object.defineProperty(navigator, 'clipboard', {
@@ -175,7 +168,9 @@ test('real data: obligation, hand-in, official briefs, breakdown drawer, incompl
   })
   await page.getByRole('button', { name: 'Copy for AI' }).click()
   await expect(page.getByRole('button', { name: 'Copied for AI' })).toBeVisible()
-  expect(await page.evaluate(() => (window as unknown as { copiedMarkdown: string[] }).copiedMarkdown[0])).toContain('Guide for AI assistant')
+  const copiedText = await page.evaluate(() => (window as unknown as { copiedMarkdown: string[] }).copiedMarkdown[0])
+  expect(copiedText).toContain('> exact words')
+  expect(copiedText).toContain('Guide for AI assistant')
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -183,7 +178,7 @@ test('real data: obligation, hand-in, official briefs, breakdown drawer, incompl
     })
   })
   await page.getByRole('button', { name: /Copy for AI|Copied for AI/ }).click()
-  await expect(page.getByText("Couldn't copy automatically. Download the .md file instead.")).toBeVisible()
+  await expect(page.getByText("Couldn't copy to clipboard. Check browser permissions and try again.")).toBeVisible()
 })
 
 test('course filter hides courses across pages, persists across reload, handles past-only courses and empty fortnight', async ({ page }) => {

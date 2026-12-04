@@ -234,7 +234,7 @@ export function Nothing({ section }: { section: Section | 'opportunities' }) {
       : feed.problems.filter((p) => p === section || (section === 'opportunities' && (p === 'events' || p === 'hackathons')))
   if (unread.length > 0) return null
   return (
-    <p className="text-soft">
+    <p className="mt-4 text-soft">
       {section === 'projects' && !feed.connected ? t.notConnected : t.nothing[section]}
     </p>
   )
