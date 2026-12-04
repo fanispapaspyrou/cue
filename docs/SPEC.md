@@ -1,9 +1,11 @@
 # cue — spec
 
 ## Goal
-Gather everything about each AUEB course project into one clear page: instructions,
-deliverables, deadlines that update automatically, a log of what changed, and a one-click
-**Copy for AI** brief a student can paste into any AI chatbot to be guided through the project.
+Gather everything about each AUEB course project into one clear page: what it is, whether it
+is group or individual and required, its deadlines in the teacher's own words (updated
+automatically), a log of what changed, links to every source on Moodle, and a one-click
+**Copy for AI** pack of the original course text a student can paste into their own chatbot.
+cue collects and classifies; it does not retell the brief (see "Collect → Classify → Copy for AI").
 
 ## Users
 - Now (Phase 1–4): one student (the developer) on localhost, own Moodle token. A collaborator
@@ -189,6 +191,84 @@ gone and the three real projects are kept with the right obligation. The one fai
 from a 2026 lesson), led to rule 3's "the hand-in proof itself is current" and to dating linked
 pages by their own text. That fix is unit-tested but not yet confirmed live: the Anthropic account
 reached its spending limit (access returns 2027-01-01).
+
+## Collect → Classify → Copy for AI (decided 2026-12-04, prompt version 4)
+Why: Haiku's retellings (summary, instructions, deliverables, rules, grading) could not be trusted
+in the details, so students opened Moodle anyway. New split: **cue collects** every course file,
+linked page, Moodle page, URL module and announcement; **Haiku only classifies and indexes** (is it
+a project, title, group or individual, required or optional, the deadlines in the teacher's own
+words, one verified proof quote, which sources belong to it); **the student's own chatbot reasons**
+over a pack of the original text that "Copy for AI" builds.
+
+- **Stage 2 schema (v4).** `title, kind, work_mode (group | individual | either | unclear),
+  work_mode_basis, obligation, obligation_basis, handin, task_proof, deadlines, project_sources`.
+  Gone from the model's output: `summary, instructions, deliverables, rules, grading, conflicts`
+  and the course's `open_questions` (possible hand-ins still ride in `open_questions` as before).
+  `kind` stays because `match_projects` compares it across runs, so ids survive v3 → v4.
+- **Rule 2 now reads `task_proof`**: one short verified quote that concrete work exists now (it
+  used to need verified instructions or deliverables). `handin` and `obligation_basis` stay apart:
+  in ManIntro and InfIntro they come from different files. Quotes are 5–25 words around the fact,
+  so a table cell like «Υποχρεωτική» (shorter than `MIN_QUOTE`) is not lost. `work_mode` without a
+  verified basis becomes `unclear`.
+- **Deadlines**: `due_text` is the teacher's exact wording (`due_text_verified` when found word for
+  word in a cited source); `due` is set only for a full calendar date and is used only for
+  sorting, the calendar and "3 days". The UI shows `due_text`. An undated deadline whose wording
+  really changes (numbers, or word overlap under the rewording threshold) is a `deadline_moved`.
+- **`project_sources`** are checked after the model answers: NFC ids, unknown ids dropped, `brief`
+  wins on duplicates, every verified cited source is added (`brief` when its stage 1 doc type is
+  a project brief or assignment), lectures, syllabi and exam info are demoted to `supporting` (a
+  syllabus is kept as `brief` only when nothing else is), and each gets title, URL, kind and date.
+- **Version split.** `SCREEN_PROMPT_VERSION = 3` keys stage 1's cache (unchanged, so no stage 1
+  note was redone) and `PROMPT_VERSION = 4` is stage 2's, written to `extraction.json` (the spec
+  draft said 2 → 3, but version 3 was already taken by the Haiku rule above). Change detection
+  skips the v3 → v4 diff like every version change.
+- **`STAGE2_OUTPUT_TOKENS = 15_000`**, not the 4K first planned: measured ~12K per course on real
+  data, thinking included. `cue check --max-cost` estimates from it.
+- **Older data.** `cue serve` gives v1–v3 projects `work_mode` from `kind`, `task_proof: []`, and
+  `project_sources` from the sources their quotes cite; hosted rows get the same. No new Supabase
+  column: `PROJECT_COLUMNS` is unchanged, the hosted API serves the derived fields.
+- Result 2026-12-04 (worktree copy of the data, Haiku 5.5): 14 calls, ~$0.07; `cue eval` 12/12.
+
+**Copy for AI pack** (`backend/src/cue/pack.py`, `GET /api/projects/{id}/pack`, local only).
+Read-only (a GET never writes a cache file) and never imported by `publish.py`. Reads metadata
+cheaply (extraction, manifest, links, the newest snapshot) and full text only for the project's
+sources and this year's announcements. Order: the starter prompt; the project snapshot (course,
+title, group or individual, required or optional, deadlines verbatim); briefs in full with
+`[page N]` markers; supporting files in full up to 15K characters, otherwise their fact and
+hand-in pages ±1 with "[Excerpt: showing X of Y pages — open full file on Moodle: url]";
+unreadable files (scanned, `.xls`, `.java`...) listed with their link; this year's announcements
+in full, newest first, with replies and short attachments (a note when Moodle returned its 50-post
+limit); everything else in the course as titles and links only (files by section, linked pages,
+URL modules, Moodle pages, assignments). Soft budget 55K characters. Tokens and local paths are
+stripped; `redact_pii` is **not** run (it would remove the teacher's submission email). Measured:
+ManIntro 42K characters (~14K tokens), MarkIntro 47K, InfIntro 21K.
+
+**"Not a project"** (`POST`/`DELETE /api/projects/{id}/hide`, `GET /api/hidden`, local only): the
+same `hidden_projects.json` as `cue hide`. Ids must match `^[A-Za-z0-9_-]{1,64}$`. Mutations need
+`X-Cue-Request: 1`, refuse `Sec-Fetch-Site: cross-site`, and accept only an `http` Origin on
+`127.0.0.1` or `localhost`; no CORS is added. `write_json` now writes a unique temp file and
+`os.replace`s it, and `set_hidden` holds a lock, so two quick clicks never lose one.
+`GET /api/status` says what the backend can do: `capabilities: {pack, hide}`, both true locally
+and both false hosted. The Vite dev proxy forwards method, body and the `origin`, `referer`,
+`sec-fetch-site`, `x-cue-request`, `authorization` and `content-type` headers (30 s timeout); its
+file fallback leaves out skipped courses and hidden projects like `cue serve`.
+
+**Source fixes found on the way** (all in `sources.py`): folder file links (`/mod_folder/content/-/`
+→ `/0/`, and the manifest's own `url` first); linked pages kept when `links.json` has no `run`
+(the newest `last_seen` stands in); files no longer in the newest snapshot dropped, except
+attachments of announcements that only paged out of Moodle's 50-post window; an announcement's
+year taken from its newest activity (created, edited, or a reply); short Moodle pages kept; source
+ids NFC-normalised (InfIntro mixes NFD file names with NFC ids).
+
+**UI.** Each project shows the course, title, group or individual, required or optional, every
+deadline in the teacher's words (quoted «…» when verified), and one proof quote with its Moodle
+link; **Copy for AI** is the main action (with **Download .md** next to it, for a clipboard that
+refuses or a pack too long to paste), and a quiet "Not a project" button hides it at once with
+Undo in the note. Projects lists what you hid ("Hidden by you") with "Show again". Hosted cue
+(no course text) copies the facts and the source links instead of the pack. The AI retelling,
+the breakdown drawer, "How to hand in", "Sources disagree" and the hedging hint are gone. The
+copy is Safari-safe (`ClipboardItem` with a promise, started inside the click), falling back to
+`writeText`.
 
 ## Phase 3 scope (done 2026-12-03): change detection and automatic updates
 Goal: cue notices by itself when something changes on Moodle, updates only what changed, and
@@ -448,7 +528,8 @@ What was built (2026-12-03, by Antigravity, reviewed and fixed here):
   name breaks that link on purpose), local paths in error text, and the names of announcement
   reply authors, which are dropped.
 - Hosted API in `serve.py` (`create_hosted_app`), sign-in in `frontend/src/session.ts` and `login.tsx`.
-- **Semester Radar + AI Brief Pack UI redesign (2026-12-04):** repositioned the frontend around the
+- **Semester Radar + AI Brief Pack UI redesign (2026-12-04; its project page is superseded by
+  prompt version 4, see "Collect → Classify → Copy for AI"):** repositioned the frontend around the
   facts the pipeline gets reliably right rather than presenting AI checklists as a replacement for
   professor PDFs.
   - Per-student course filter stored on-device (`cue.hiddenCourses`, all courses on by default) so

@@ -20,7 +20,15 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from cue.fetch import clean_text, read_json, write_json
+from cue.fetch import (
+    clean_text,
+    file_key,
+    read_json,
+    refs_from_assignments,
+    refs_from_contents,
+    refs_from_discussions,
+    write_json,
+)
 
 ATHENS = ZoneInfo("Europe/Athens")
 TEXT_CACHE_VERSION = 1
@@ -221,8 +229,9 @@ def file_sha(path: Path) -> str:
     return h.hexdigest()
 
 
-def read_file_pages(path: Path, cache_dir: Path) -> tuple[list[Page], str]:
-    """Pages of a file, cached by the file's hash. Returns (pages, skip reason)."""
+def read_file_pages(path: Path, cache_dir: Path, *, store: bool = True) -> tuple[list[Page], str]:
+    """Pages of a file, cached by the file's hash. Returns (pages, skip reason).
+    With store=False a file missing from the cache is read but the cache is not written."""
     reader = READERS.get(path.suffix.lower())
     if reader is None:
         return [], f"unsupported type {path.suffix.lower() or '(none)'}"
@@ -235,11 +244,15 @@ def read_file_pages(path: Path, cache_dir: Path) -> tuple[list[Page], str]:
             pages = reader(path)
         except Exception as exc:  # broken files must not stop the other sources
             return [], f"could not read ({type(exc).__name__})"
-        write_json(
-            cache,
-            {"version": TEXT_CACHE_VERSION, "pages": [{"n": p.n, "text": p.text} for p in pages]},
-            "",
-        )
+        if store:
+            write_json(
+                cache,
+                {
+                    "version": TEXT_CACHE_VERSION,
+                    "pages": [{"n": p.n, "text": p.text} for p in pages],
+                },
+                "",
+            )
     chars = sum(len(p.text) for p in pages)
     if path.suffix.lower() == ".pdf" and chars < MIN_TEXT_CHARS:
         return [], "no text (scanned?)"  # a PDF of page images
@@ -257,21 +270,75 @@ def latest_snapshot(cdir: Path) -> Path | None:
 
 
 def browser_url(fileurl: str) -> str:
-    """Manifest URLs point at the web-service endpoint; students open /pluginfile.php."""
+    """Manifest URLs point at the web-service endpoint; students open /pluginfile.php.
+    Manifest keys replace the revision number with "-" (fetch.file_key); Moodle serves any
+    revision number for a resource, and folders always under 0."""
     url = fileurl.replace("/webservice/pluginfile.php/", "/pluginfile.php/")
-    return url.replace("/mod_resource/content/-/", "/mod_resource/content/1/")
+    url = url.replace("/mod_resource/content/-/", "/mod_resource/content/1/")
+    return url.replace("/mod_folder/content/-/", "/mod_folder/content/0/")
+
+
+def file_url(key: str, entry: dict[str, Any]) -> str:
+    """Where a student opens a manifest file: its saved URL (real revision), else the key."""
+    return browser_url(str(entry.get("url") or "") or key)
+
+
+def nfc(text: str) -> str:
+    """Source ids from file names: macOS and Moodle mix NFD and NFC Greek accents."""
+    return unicodedata.normalize("NFC", text)
+
+
+ANNOUNCEMENT_WINDOW = 50  # Moodle returns only this many newest discussions per forum
+
+
+def active_file_keys(cdir: Path) -> set[str] | None:
+    """Manifest keys of files the course still offers, by the newest snapshot; None when there is
+    no snapshot (then every manifest file counts). Announcement attachments of a discussion that
+    only paged out of Moodle's 50-post window, or of a run that got no announcements at all, are
+    kept: absence there proves nothing."""
+    snap = latest_snapshot(cdir)
+    if snap is None or not (snap / "contents.json").is_file():
+        return None
+    discussions: list[dict[str, Any]] = read_json(snap / "discussions.json", [])
+    refs = (
+        refs_from_contents(read_json(snap / "contents.json", []))
+        + refs_from_assignments(read_json(snap / "assignments.json", []))
+        + refs_from_discussions(discussions)
+    )
+    active = {file_key(r.url) for r in refs}
+    # None at all may mean the forum call failed this run (it is optional): keep them all.
+    if len(discussions) >= ANNOUNCEMENT_WINDOW or not discussions:
+        shown = {str(d.get("discussion") or d.get("id")) for d in discussions}
+        manifest: dict[str, Any] = read_json(cdir / "manifest.json", {"files": {}})
+        for key, entry in manifest.get("files", {}).items():
+            src = str(entry.get("source") or "")
+            if src.startswith("discussion:") and src.split(":", 1)[1] not in shown:
+                active.add(file_key(key))
+    return active
 
 
 def _section_of(path: str) -> str:
     return path.split("/", 1)[0] if "/" in path else ""
 
 
-def _file_sources(cdir: Path, current: str) -> list[Source]:
+@dataclass
+class Unread:
+    """A file or linked page known by its metadata only: its text is read when needed."""
+
+    source: Source  # pages empty, skipped set only when the file is missing
+    path: Path
+    key: str = ""  # manifest key (files) or URL (links)
+
+
+def file_catalog(cdir: Path, current: str) -> list[Unread]:
+    """The course's active files, without reading any of them."""
     manifest: dict[str, Any] = read_json(cdir / "manifest.json", {"files": {}})
-    out: list[Source] = []
-    cache_dir = cdir / "cache" / "text"
+    active = active_file_keys(cdir)
+    out: list[Unread] = []
     for key, entry in sorted(manifest.get("files", {}).items(), key=lambda kv: kv[1]["path"]):
-        rel = entry["path"]
+        if active is not None and file_key(key) not in active:
+            continue  # removed from Moodle: its link is dead and it no longer applies
+        rel = nfc(entry["path"])
         path = cdir / "files" / rel
         src = Source(
             id=f"file:{rel}",
@@ -279,16 +346,41 @@ def _file_sources(cdir: Path, current: str) -> list[Source]:
             title=entry.get("filename") or Path(rel).name,
             pages=[],
             date=int(entry.get("timemodified") or 0),
-            url=browser_url(key),
+            url=file_url(key, entry),
             section=_section_of(rel),
         )
         src.year = year_of(src.date, current)
         if not path.is_file():
+            path = cdir / "files" / entry["path"]  # the name exactly as saved (maybe NFD)
+        if not path.is_file():
             src.skipped = "file missing (run cue fetch)"
-        else:
-            src.pages, src.skipped = read_file_pages(path, cache_dir)
-        out.append(src)
+        out.append(Unread(src, path, key))
     return out
+
+
+def load(item: Unread, cache_dir: Path, *, store: bool = True) -> Source:
+    """The source with its text (from the text cache when there). `store=False` reads without
+    writing anything: for read-only requests such as a Copy for AI pack."""
+    src = item.source
+    if not src.skipped and not src.pages:
+        src.pages, src.skipped = read_file_pages(item.path, cache_dir, store=store)
+    return src
+
+
+def _file_sources(cdir: Path, current: str) -> list[Source]:
+    cache_dir = cdir / "cache" / "text"
+    return [load(item, cache_dir) for item in file_catalog(cdir, current)]
+
+
+def post_activity(d: dict[str, Any], replies: dict[str, Any]) -> int:
+    """Newest sign of life of an announcement: posted, edited, or replied to. A pinned post from
+    an earlier year that the teacher edits or answers this year is this year's."""
+    did = d.get("discussion") or d.get("id")
+    times = [int(d.get("created") or 0), int(d.get("timemodified") or 0)]
+    for post in (replies.get(str(did)) or {}).get("posts", []):
+        if post.get("parentid"):
+            times.append(int(post.get("timecreated") or 0))
+    return max(times)
 
 
 def _post_sources(snap: Path, moodle_url: str, current: str) -> list[Source]:
@@ -324,7 +416,7 @@ def _post_sources(snap: Path, moodle_url: str, current: str) -> list[Source]:
             url=f"{moodle_url}/mod/forum/discuss.php?d={did}" if moodle_url else "",
             section="Announcements",
         )
-        src.year = year_of(created, current)
+        src.year = year_of(post_activity(d, replies), current)
         out.append(src)
     return out
 
@@ -357,7 +449,7 @@ def _page_sources(snap: Path, moodle_url: str) -> list[Source]:
         text = tidy(
             f"{html_to_text(p.get('intro') or '')}\n\n{html_to_text(p.get('content') or '')}"
         )
-        if len(text) < MIN_TEXT_CHARS:
+        if not text:  # a short page can still be a deadline notice
             continue
         cmid = p.get("coursemodule")
         out.append(
@@ -420,14 +512,22 @@ def collect(cdir: Path, moodle_url: str = "", now: datetime | None = None) -> Co
 
 def _link_sources(cdir: Path, current: str) -> list[Source]:
     """University pages that course text links to (fetched by cue.links)."""
+    cache_dir = cdir / "cache" / "text"
+    return [load(item, cache_dir) for item in link_catalog(cdir, current)]
+
+
+def link_catalog(cdir: Path, current: str) -> list[Unread]:
+    """Linked pages the course links to now, without reading them."""
     from cue.links import link_date  # cue.links imports cue.fetch, like this module
 
     manifest: dict[str, Any] = read_json(cdir / "links.json", {"links": {}})
-    out: list[Source] = []
-    cache_dir = cdir / "cache" / "text"
+    out: list[Unread] = []
     entries: dict[str, Any] = manifest.get("links", {})
     # Only pages the course still links to: the newest fetch saw them (last_seen is its stamp).
-    run = str(manifest.get("run") or "")
+    # Manifests written before "run" was saved: the newest last_seen stands in for it.
+    run = str(manifest.get("run") or "") or max(
+        (str(e.get("last_seen") or "") for e in entries.values()), default=""
+    )
     for url, entry in sorted(entries.items()):
         if str(entry.get("last_seen") or "") != run:
             continue
@@ -445,7 +545,5 @@ def _link_sources(cdir: Path, current: str) -> list[Source]:
         path = cdir / "links" / str(entry.get("path") or "")
         if not path.is_file():
             src.skipped = "linked page missing (run cue fetch)"
-        else:
-            src.pages, src.skipped = read_file_pages(path, cache_dir)
-        out.append(src)
+        out.append(Unread(src, path, url))
     return out

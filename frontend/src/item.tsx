@@ -1,9 +1,10 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useParams } from 'react-router'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { isSoon } from './agenda'
 import { ProjectChanges } from './changes'
 import { courseName, daysLeft, isUnsure, type Item, nextLabel, type Section, timeLeft } from './feed'
-import { copyMarkdown, place, projectBriefs, toMarkdown, webUrl } from './markdown'
+import { fetchPack } from './load'
+import { copyText, downloadMarkdown, linksOnlyMarkdown, place, projectSources, proofQuote, sourceKind, teacherWords, webUrl, workMode } from './markdown'
 import { say } from './note'
 import type { Opportunity } from './opportunities'
 import { NotReady, Page } from './parts'
@@ -12,7 +13,7 @@ import { useApp } from './state'
 import { type Text, useText } from './text'
 import { dayAndTime, daysUntil, exact, parseWall } from './time'
 import { Together } from './together'
-import type { Course, Deadline, Project, Source, SourcedText } from './types'
+import type { Course, Deadline, PackResponse, Project, Source } from './types'
 
 export function ItemPage({ section }: { section: Section }) {
   const { id } = useParams()
@@ -44,19 +45,12 @@ export function ItemPage({ section }: { section: Section }) {
   )
 }
 
-/** What it is on the left, when & how to submit on the right. On a phone, essentials come before the deep dive. */
+/** What it is and where the course says so on the left, when it is due on the right. */
 function Body({ item }: { item: Item }) {
   const t = useText()
   const moving = useMoving(item)
-  const [showBasis, setShowBasis] = useState(false)
-  const summary =
-    item.section === 'projects' ? item.project.summary : item.section === 'events' ? item.event.summary : item.hackathon.summary
-  const kind = item.section === 'projects' ? t.projectKinds[item.project.kind] : item.section === 'events' ? t.event : t.hackathon
-  const canTeamUp = !item.over && item.section !== 'projects'
-  const obligation = item.section === 'projects' ? item.project.obligation : undefined
-  const basis = item.section === 'projects' ? (item.project.obligation_basis ?? []) : []
-  const basisSources = basis.flatMap((b) => b.sources)
-
+  if (item.section === 'projects') return <ProjectBody item={item} />
+  const summary = item.section === 'events' ? item.event.summary : item.hackathon.summary
   return (
     <article className="item">
       <header className="item-head">
@@ -64,107 +58,158 @@ function Body({ item }: { item: Item }) {
           {item.title}
         </h1>
         <div className="row-facts mt-3">
-          {obligation &&
-            (basisSources.length > 0 ? (
-              <button
-                type="button"
-                aria-expanded={showBasis}
-                className={`pill pill-${obligation} pill-button`}
-                onClick={() => setShowBasis((open) => !open)}
-              >
-                {t.obligation[obligation]}
-                <svg viewBox="0 0 24 24" aria-hidden="true" className={`size-3.5 transition-transform ${showBasis ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m6 9.5 6 6 6-6" />
-                </svg>
-              </button>
-            ) : (
-              <span className={`pill pill-${obligation}`}>{t.obligation[obligation]}</span>
-            ))}
-          {kind && <span className="text-ink">{kind}</span>}
-          {item.context && <span>{item.section === 'projects' ? courseName(item.context, t.locale) : item.context}</span>}
+          <span className="text-ink">{item.section === 'events' ? t.event : t.hackathon}</span>
+          {item.context && <span>{item.context}</span>}
         </div>
-        {showBasis && basisSources.length > 0 && (
-          <div className="quotes appear mt-3 max-w-[60ch]">
-            {basisSources.map((s, i) => (
-              // oxlint-disable-next-line react/no-array-index-key -- sources never reorder
-              <Quote key={i} source={s} t={t} />
-            ))}
-          </div>
-        )}
         {summary && <p className="mt-5 max-w-[60ch] text-lg leading-relaxed">{summary}</p>}
-        {item.section === 'projects' && <AiPackActions project={item.project} course={item.course} />}
-        {canTeamUp && <Together itemId={item.id} aliases={item.aliases} event={item.section === 'events'} />}
+        {!item.over && <Together itemId={item.id} aliases={item.aliases} event={item.section === 'events'} />}
       </header>
       <aside className="item-side">
-        {item.section === 'projects' ? <ProjectSide item={item} /> : <Details item={item} />}
+        <Details item={item} />
       </aside>
-      {item.section === 'projects' && (
-        <div className="item-more">
-          <ProjectChanges item={item} />
-          <Conflicts lines={item.project.conflicts} />
-          <ProjectBreakdown project={item.project} />
-        </div>
-      )}
     </article>
   )
 }
 
-/** Hero action: one-click Copy for AI. */
-function AiPackActions({ project, course }: { project: Project; course: Course }) {
+/** A project is what the course says, never a retelling: the facts cue can prove, one quote that
+ *  shows it is handed in, and the sources for the student's own chatbot to read. */
+function ProjectBody({ item }: { item: Extract<Item, { section: 'projects' }> }) {
   const t = useText()
+  const moving = useMoving(item)
+  const { project } = item
+  const mode = workMode(project)
+  const proof = proofQuote(project)
+  return (
+    <article className="item">
+      <header className="item-head">
+        <h1 className="display" style={moving('title')}>
+          {item.title}
+        </h1>
+        <div className="row-facts mt-3">
+          {project.obligation && <span className={`pill pill-${project.obligation}`}>{t.obligation[project.obligation]}</span>}
+          {t.workMode[mode] && <span className="text-ink">{t.workMode[mode]}</span>}
+          <span>{courseName(item.context, t.locale)}</span>
+        </div>
+        {proof && (
+          <div className="quotes proof">
+            <p className="text-soft">{t.proofHeading}</p>
+            <Quote source={proof} t={t} />
+          </div>
+        )}
+        <CopyForAi project={project} course={item.course} />
+      </header>
+      <aside className="item-side">
+        <Deadlines item={item} />
+      </aside>
+      <div className="item-more">
+        <ProjectSources project={project} />
+        <ProjectChanges item={item} />
+        <NotAProject project={project} />
+      </div>
+    </article>
+  )
+}
+
+type PackState = { status: 'loading' } | { status: 'ready'; pack: PackResponse } | { status: 'failed' }
+
+/** The one thing to do here. Local cue copies the full pack; hosted cue holds no course text, so it
+ *  copies what it knows and the links. */
+function CopyForAi({ project, course }: { project: Project; course: Course }) {
+  const t = useText()
+  const { feed } = useApp()
+  const full = (feed?.capabilities.pack ?? false) && Boolean(project.id)
+  const [pack, setPack] = useState<PackState>({ status: 'loading' })
+  const pending = useRef<Promise<PackResponse> | null>(null)
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | null>(null)
 
+  const request = useCallback(() => {
+    const p = fetchPack(project.id!)
+    pending.current = p
+    p.then(
+      (ready) => pending.current === p && setPack({ status: 'ready', pack: ready }),
+      () => pending.current === p && setPack({ status: 'failed' }),
+    )
+    return p
+  }, [project.id])
+
+  // Built when the page opens, so the copy is instant and its size is known before the click.
   useEffect(() => {
-    return () => {
+    if (full) request().catch(() => {})
+  }, [full, request])
+  useEffect(
+    () => () => {
       if (timer.current !== null) window.clearTimeout(timer.current)
-    }
-  }, [])
+    },
+    [],
+  )
+
+  /** The pack, or the links when it cannot be built, and which of the two it is. */
+  const markdown = () => {
+    const links = () => linksOnlyMarkdown(project, course, t)
+    if (!full) return Promise.resolve({ text: links(), linksOnly: true })
+    const p = pack.status === 'failed' || !pending.current ? request() : pending.current
+    return p.then(
+      (x) => ({ text: x.markdown, linksOnly: false }),
+      () => ({ text: links(), linksOnly: true }),
+    )
+  }
 
   const onCopy = async () => {
-    const ok = await copyMarkdown(toMarkdown(project, course, t))
-    if (timer.current !== null) {
-      window.clearTimeout(timer.current)
-      timer.current = null
-    }
+    // Started inside the click: Safari allows the clipboard only then (see copyText).
+    const got = markdown()
+    const ok = await copyText(got.then((g) => g.text))
+    if (timer.current !== null) window.clearTimeout(timer.current)
+    setCopied(ok)
     if (!ok) {
-      setCopied(false)
       say(t.copyFailed)
       return
     }
-    setCopied(true)
-    say(t.copiedToast)
+    say((await got).linksOnly ? t.copiedLinksToast : t.copiedToast)
     timer.current = window.setTimeout(() => setCopied(false), 2200)
   }
 
+  const onDownload = async () => downloadMarkdown(project.title, (await markdown()).text)
+
+  const stats = pack.status === 'ready' ? pack.pack.stats : null
   return (
-    <div className="ai-pack mt-7">
-      <button type="button" className="button inline-flex items-center gap-2" onClick={() => void onCopy()}>
-        <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          {copied ? (
-            <path d="M5 12.5 9.5 17 19 7.5" />
-          ) : (
-            <>
-              <rect x="9" y="9" width="11" height="11" rx="2" />
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </>
-          )}
-        </svg>
-        {copied ? t.copiedForAi : t.copyForAi}
-      </button>
-      <p className="mt-2.5 max-w-[58ch] text-base text-soft">{t.aiPackHint}</p>
+    <div className="mt-8">
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="button inline-flex items-center gap-2" onClick={() => void onCopy()}>
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            {copied ? (
+              <path d="M5 12.5 9.5 17 19 7.5" />
+            ) : (
+              <>
+                <rect x="9" y="9" width="11" height="11" rx="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </>
+            )}
+          </svg>
+          {copied ? t.copiedForAi : t.copyForAi}
+        </button>
+        <button type="button" className="button plain" onClick={() => void onDownload()}>
+          {t.downloadMd}
+        </button>
+      </div>
+      <p className="mt-3 max-w-[58ch] text-base text-soft">
+        {full ? t.copyWhat : t.copyWhatLinks}
+        {stats && (
+          <span className="mt-1 block tabular-nums">
+            {t.packSize(stats.files_full + stats.files_excerpted, stats.announcements, stats.approx_tokens)}
+          </span>
+        )}
+      </p>
     </div>
   )
 }
 
-/** Right sidebar for projects: Deadlines, How to hand in, and direct links to official Moodle briefs. */
-function ProjectSide({ item }: { item: Extract<Item, { section: 'projects' }> }) {
+/** Every milestone, soonest first, in the teacher's own words. */
+function Deadlines({ item }: { item: Extract<Item, { section: 'projects' }> }) {
   const t = useText()
   const { now } = useApp()
   const moving = useMoving(item)
   const { project } = item
-  const briefs = projectBriefs(project)
-  const handin = project.handin ?? []
   const read = (d: Deadline) => {
     const due = parseWall(d.due)
     const past = due !== null && due.ms < now
@@ -173,81 +218,96 @@ function ProjectSide({ item }: { item: Extract<Item, { section: 'projects' }> })
   }
   const rank = ({ due, over, open }: ReturnType<typeof read>) => (open ? 1e15 : over ? 2e15 - due!.ms : due!.ms)
   return (
-    <>
-      <section className="panel">
-        <h2 className="text-xl font-semibold">{t.deadlines}</h2>
-        {project.deadlines.length === 0 ? (
-          <p className="mt-2 text-soft">{t.noDate}</p>
-        ) : (
-          <ul className="deadlines">
-            {project.deadlines
-              .map(read)
-              .toSorted((a, b) => rank(a) - rank(b))
-              .map(({ d, due, over, open }, i) => {
-                const unproven = d.sources.length === 0 || d.sources.some((s) => !s.verified)
-                return (
-                  // oxlint-disable-next-line react/no-array-index-key -- deadlines have no id
-                  <li key={i}>
-                    <Sourced sources={d.sources} className="deadline">
-                      <Tile at={due} soon={due !== null && !open && !over && daysUntil(due.ms, now) <= 3} over={over} style={d === item.deadline ? moving('when') : undefined} />
-                      <span className="min-w-0 flex-1">
-                        <span className={`block leading-snug font-semibold ${over ? 'text-soft' : ''}`}>{d.what}</span>
-                        <span className="block text-[0.9375rem] text-soft">{due ? dayAndTime(due, t.locale) : d.due_text || d.due || t.noDate}</span>
-                        {(t.status[d.status] || unproven) && (
-                          <span className="mt-1 flex flex-wrap gap-1.5">
-                            {t.status[d.status] && <span className="flag">{t.status[d.status]}</span>}
-                            {unproven && <span className="flag">{d.sources.length === 0 ? t.noSource : t.unverified}</span>}
-                          </span>
-                        )}
-                      </span>
-                      {due && !open && <span className="shrink-0 text-[0.9375rem] font-semibold whitespace-nowrap">{over ? t.over : daysLeft(due.ms, now, t)}</span>}
-                    </Sourced>
-                  </li>
-                )
-              })}
-          </ul>
-        )}
-        {handin.length > 0 && (
-          <div className="mt-5 border-t border-line pt-4">
-            <h2 className="text-xl font-semibold">{t.howToSubmit}</h2>
-            <ul className="facts mt-1">
-              {handin.map((h, i) => (
-                // oxlint-disable-next-line react/no-array-index-key -- handin items have no id
+    <section className="panel">
+      <h2 className="text-xl font-semibold">{t.deadlines}</h2>
+      {project.deadlines.length === 0 ? (
+        <p className="mt-2 text-soft">{t.noDate}</p>
+      ) : (
+        <ul className="deadlines">
+          {project.deadlines
+            .map(read)
+            .toSorted((a, b) => rank(a) - rank(b))
+            .map(({ d, due, over, open }, i) => {
+              const unproven = d.sources.length === 0 || d.sources.some((s) => !s.verified)
+              const said = teacherWords(d)
+              return (
+                // oxlint-disable-next-line react/no-array-index-key -- deadlines have no id
                 <li key={i}>
-                  <Sourced sources={h.sources} className="fact">
-                    <span className="min-w-0 flex-1 text-[0.9375rem]">
-                      {h.text}
-                      {h.sources.length === 0 && <> <span className="flag">{t.noSource}</span></>}
-                      {h.sources.some((s) => !s.verified) && <> <span className="flag">{t.unverified}</span></>}
+                  <Sourced sources={d.sources} className="deadline">
+                    <Tile at={due} soon={due !== null && !open && !over && daysUntil(due.ms, now) <= 3} over={over} style={d === item.deadline ? moving('when') : undefined} />
+                    <span className="min-w-0 flex-1">
+                      <span className={`block leading-snug font-semibold ${over ? 'text-soft' : ''}`}>{d.what}</span>
+                      <span className="block text-[0.9375rem] text-soft">{said || (due ? dayAndTime(due, t.locale) : d.due || t.noDate)}</span>
+                      {(t.status[d.status] || unproven) && (
+                        <span className="mt-1 flex flex-wrap gap-1.5">
+                          {t.status[d.status] && <span className="flag">{t.status[d.status]}</span>}
+                          {unproven && <span className="flag">{d.sources.length === 0 ? t.noSource : t.unverified}</span>}
+                        </span>
+                      )}
                     </span>
+                    {due && !open && <span className="shrink-0 text-[0.9375rem] font-semibold whitespace-nowrap">{over ? t.over : daysLeft(due.ms, now, t)}</span>}
                   </Sourced>
                 </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </section>
-      {briefs.length > 0 && (
-        <section className="panel mt-5">
-          <h2 className="text-xl font-semibold">{t.officialBriefs}</h2>
-          <ul className="briefs mt-2">
-            {briefs.map((b) => (
-              <li key={b.url}>
-                <a href={b.url} target="_blank" rel="noreferrer" aria-label={`${b.title} (${t.sourceKinds[b.kind]})`} className="brief-link">
-                  <span className="min-w-0 flex-1">
-                    <span className="block leading-snug font-semibold break-words">{b.title}</span>
-                    <span className="block text-[0.875rem] text-soft">{t.sourceKinds[b.kind]}</span>
-                  </span>
-                  <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4 shrink-0 text-soft" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M7 17 17 7M9 7h8v8" />
-                  </svg>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </section>
+              )
+            })}
+        </ul>
       )}
-    </>
+    </section>
+  )
+}
+
+/** Links only: the student reads the originals, or hands them to their chatbot. */
+function ProjectSources({ project }: { project: Project }) {
+  const t = useText()
+  const sources = projectSources(project)
+  if (sources.length === 0) return null
+  return (
+    <section>
+      <h2 className="part-head text-xl font-semibold">{t.sourcesOnMoodle}</h2>
+      <ul className="briefs">
+        {sources.map((s) => {
+          const kind = t.sourceKinds[sourceKind(s.source_id)]
+          const what = s.role === 'brief' ? `${t.sourceRoles.brief} · ${kind}` : `${kind} · ${t.sourceRoles.supporting}`
+          return (
+            <li key={s.source_id}>
+              <a href={s.url} target="_blank" rel="noreferrer" aria-label={`${s.title} (${what})`} className="brief-link">
+                <span className="min-w-0 flex-1">
+                  <span className="block leading-snug font-semibold break-words">{s.title}</span>
+                  <span className="block text-[0.875rem] text-soft">{what}</span>
+                </span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4 shrink-0 text-soft" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M7 17 17 7M9 7h8v8" />
+                </svg>
+              </a>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+/** Quiet on purpose: a correction, not the thing to do here. Undo comes in the note. */
+function NotAProject({ project }: { project: Project }) {
+  const t = useText()
+  const { feed, hideProject } = useApp()
+  const navigate = useNavigate()
+  const { state } = useLocation() as { state: { list?: string } | null }
+  if (!feed?.capabilities.hide || !project.id) return null
+  const id = project.id
+  return (
+    <p>
+      <button
+        type="button"
+        className="button plain small"
+        onClick={() => {
+          hideProject(id, project.title)
+          void navigate(state?.list?.startsWith('/projects') ? state.list : '/projects', { viewTransition: true })
+        }}
+      >
+        {t.notAProject}
+      </button>
+    </p>
   )
 }
 
@@ -309,108 +369,6 @@ function Details({ item }: { item: Opportunity }) {
           {t.website}
         </a>
       )}
-    </section>
-  )
-}
-
-function Conflicts({ lines }: { lines: string[] }) {
-  const t = useText()
-  if (lines.length === 0) return null
-  return (
-    <section className="notice space-y-2">
-      <h2 className="text-lg font-semibold">{t.conflicts}</h2>
-      <ul className="list-disc space-y-1 pl-5 font-normal">
-        {lines.map((l) => (
-          <li key={l}>{l}</li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
-/** Analytical breakdown tucked into one calm drawer so the page stays scannable and honest about AI limits. */
-function ProjectBreakdown({ project }: { project: Project }) {
-  const t = useText()
-  const parts = (['deliverables', 'instructions', 'rules', 'grading'] as const).filter((k) => project[k].length > 0)
-  const total = parts.reduce((sum, k) => sum + project[k].length, 0)
-  if (total === 0) return null
-  return (
-    <details className="breakdown">
-      <summary className="breakdown-summary" aria-label={`${t.extractedBreakdown} (${total})`}>
-        <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xl font-semibold">
-          <span>{t.extractedBreakdown}</span>
-          <span className="text-[0.9375rem] font-normal text-soft tabular-nums">({total})</span>
-        </h2>
-        <svg viewBox="0 0 24 24" aria-hidden="true" className="chevron" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
-          <path d="m6 9.5 6 6 6-6" />
-        </svg>
-      </summary>
-      <div className="breakdown-body">
-        <p className="text-base text-soft">{t.breakdownDisclaimer}</p>
-        {parts.map((k, i) => (
-          <Facts key={k} title={t[k]} facts={project[k]} hint={i === 0 ? t.tapHint : undefined} />
-        ))}
-      </div>
-    </details>
-  )
-}
-
-/** A long part shows how long it is and opens in full when asked. Never to hide only one or two. */
-const SHOWN = 6
-
-function Facts({ title, facts, hint }: { title: string; facts: SourcedText[]; hint?: string }) {
-  const t = useText()
-  const [all, setAll] = useState(facts.length <= SHOWN + 2)
-  const list = useRef<HTMLUListElement>(null)
-  const opened = useRef(false)
-  useEffect(() => {
-    // The button is gone, so carry on from the first line it brought.
-    if (all && opened.current) list.current?.children[SHOWN]?.querySelector<HTMLElement>('summary')?.focus()
-  }, [all])
-  return (
-    <FactPart title={title} count={facts.length} hint={hint}>
-      <ul ref={list} className="facts">
-        {(all ? facts : facts.slice(0, SHOWN)).map((x, i) => (
-          // oxlint-disable-next-line react/no-array-index-key -- facts have no id and never reorder
-          <li key={i}>
-            <Sourced sources={x.sources} className="fact">
-              <span className="min-w-0 flex-1">
-                {x.text}
-                {x.sources.length === 0 && <> <span className="flag">{t.noSource}</span></>}
-                {x.sources.some((s) => !s.verified) && <> <span className="flag">{t.unverified}</span></>}
-              </span>
-              {x.sources[0] && <span className="fact-place">{place(x.sources[0], t)}</span>}
-            </Sourced>
-          </li>
-        ))}
-      </ul>
-      {!all && (
-        <button
-          type="button"
-          className="button plain small mt-3"
-          onClick={() => {
-            opened.current = true
-            setAll(true)
-          }}
-        >
-          {t.showMore(facts.length - SHOWN)}
-        </button>
-      )}
-    </FactPart>
-  )
-}
-
-function FactPart({ title, count, hint, children }: { title: string; count?: number; hint?: string; children: ReactNode }) {
-  return (
-    <section>
-      <div className="part-head">
-        <h3 className="text-lg font-semibold">
-          {title}
-          {count !== undefined && count > SHOWN && <span className="ml-2 font-normal text-soft">{count}</span>}
-        </h3>
-        {hint && <p className="text-base text-soft">{hint}</p>}
-      </div>
-      {children}
     </section>
   )
 }

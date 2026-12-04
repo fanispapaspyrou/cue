@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
+import tempfile
+import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
@@ -154,12 +157,19 @@ def scrub(obj: Any, token: str) -> Any:
 
 
 def write_json(path: Path, obj: Any, token: str) -> None:
+    """Atomic: a unique temporary file beside the target, then a rename. Two threads (the local
+    API runs sync handlers in a pool) writing the same file never share a temporary name."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(
-        json.dumps(scrub(obj, token), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    tmp.replace(path)
+    text = json.dumps(scrub(obj, token), ensure_ascii=False, indent=2) + "\n"
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+    ) as tmp:
+        tmp.write(text)
+    try:
+        os.replace(tmp.name, path)
+    except OSError:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
 
 
 def read_json(path: Path, default: Any) -> Any:
@@ -199,11 +209,15 @@ def hidden_projects(data_dir: Path) -> set[str]:
     return {x.strip() for x in data if isinstance(x, str) and x.strip()}
 
 
+_HIDDEN_LOCK = threading.Lock()  # read-modify-write: two quick clicks must not lose one
+
+
 def set_hidden(data_dir: Path, project_ids: Iterable[str], *, hide: bool) -> set[str]:
     wanted = {p.strip() for p in project_ids if p.strip()}
-    ids = hidden_projects(data_dir)
-    ids = ids | wanted if hide else ids - wanted
-    write_json(data_dir / HIDDEN_FILE, sorted(ids), "")
+    with _HIDDEN_LOCK:
+        ids = hidden_projects(data_dir)
+        ids = ids | wanted if hide else ids - wanted
+        write_json(data_dir / HIDDEN_FILE, sorted(ids), "")
     return ids
 
 

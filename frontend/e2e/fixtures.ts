@@ -21,7 +21,7 @@ function clock(date: Date) {
 }
 
 const src = (title: string, page: number, quote: string, date: number, more: Partial<Source> = {}): Source => ({
-  source_id: title.endsWith('.pdf') ? `file:Εργασίες/${title}` : `post:${title}`,
+  source_id: /\.(pdf|md)$/.test(title) ? `file:Εργασίες/${title}` : `post:${title}`,
   page,
   quote,
   verified: true,
@@ -31,53 +31,55 @@ const src = (title: string, page: number, quote: string, date: number, more: Par
   ...more,
 })
 
+/** The brief of the database project, as `cue fetch` saves it: serve-data.ts writes it as a course
+ *  file so `cue serve` can build its Copy for AI pack. */
+export const BRIEF_URL = 'https://moodle.example/pluginfile.php/1/mod_resource/content/1/brief.md'
+export const BRIEF_TEXT = [
+  '# Βάση δεδομένων για ένα μικρό κατάστημα',
+  '',
+  'Η εργασία είναι υποχρεωτική για την επιτυχή ολοκλήρωση του μαθήματος.',
+  'Οι ομάδες αποτελούνται από 3 έως 4 άτομα. Ατομικές εργασίες δεν γίνονται δεκτές.',
+  'Η υποβολή γίνεται ηλεκτρονικά στο eduportal από ένα μόνο μέλος.',
+  'Η αναφορά παραδίδεται σε μορφή PDF και δεν ξεπερνά τις 15 σελίδες.',
+].join('\n')
+
 export function testCourses(date: Date): Course[] {
   const { iso, greek, ago } = clock(date)
   const base = { generated: date.toISOString(), errors: [], open_questions: [] }
   const brief = (page: number, quote: string, more?: Partial<Source>) =>
-    src('Εκφώνηση εργασίας.pdf', page, quote, ago(24), more)
-  const plan = (page: number, quote: string) => src('Ομαδική εργασία.pdf', page, quote, ago(1))
+    src('Εκφώνηση εργασίας.md', page, quote, ago(24), { url: BRIEF_URL, ...more })
+  const plan = (page: number, quote: string) => src('Ομαδική εργασία.pdf', page, quote, ago(1), { url: 'https://moodle.example/pluginfile.php/2/plan.pdf' })
+  const news = src('Νέα ημερομηνία παράδοσης', 1, `Η παράδοση της εργασίας μετατίθεται για τις ${greek(33)}.`, ago(9), {
+    url: 'https://moodle.example/mod/forum/discuss.php?d=77',
+  })
   return [
     {
       ...base,
       course: { id: 901, shortname: 'SampleDB', fullname: 'Βάσεις Δεδομένων' },
-      open_questions: ['Θα γίνει προφορική εξέταση της εργασίας;'],
       projects: [
         {
           id: 'db-shop',
           title: 'Βάση δεδομένων για ένα μικρό κατάστημα',
           kind: 'group_project',
+          work_mode: 'group',
+          work_mode_basis: [{ text: 'Ομάδες 3 έως 4 ατόμων', sources: [brief(1, 'Οι ομάδες αποτελούνται από 3 έως 4 άτομα. Ατομικές εργασίες δεν γίνονται δεκτές.')] }],
           obligation: 'required',
           obligation_basis: [
-            { text: 'Υποχρεωτική ομαδική εργασία', sources: [brief(1, 'Η εργασία είναι υποχρεωτική για την επιτυχή ολοκλήρωση του μαθήματος.', { url: 'https://moodle.example/pluginfile.php/1/brief.pdf' })] },
+            { text: 'Υποχρεωτική ομαδική εργασία', sources: [brief(1, 'Η εργασία είναι υποχρεωτική για την επιτυχή ολοκλήρωση του μαθήματος.')] },
           ],
           handin: [
-            { text: 'Υποβολή στο eduportal από ένα μέλος της ομάδας', sources: [brief(2, 'Η υποβολή γίνεται ηλεκτρονικά στο eduportal από ένα μόνο μέλος.', { url: 'https://moodle.example/pluginfile.php/1/brief.pdf' })] },
+            { text: 'Υποβολή στο eduportal από ένα μέλος της ομάδας', sources: [brief(1, 'Η υποβολή γίνεται ηλεκτρονικά στο eduportal από ένα μόνο μέλος.')] },
           ],
-          summary: 'Σχεδιάζετε και υλοποιείτε τη βάση ενός καταστήματος της επιλογής σας, από το διάγραμμα μέχρι τα ερωτήματα SQL.',
-          deliverables: [
-            { text: 'Αναφορά σε PDF, έως 15 σελίδες', sources: [brief(3, 'Η αναφορά παραδίδεται σε μορφή PDF και δεν ξεπερνά τις 15 σελίδες.')] },
-            { text: 'Ένα αρχείο .sql που τρέχει χωρίς σφάλματα', sources: [brief(3, 'Παραδίδεται ένα αρχείο .sql το οποίο εκτελείται χωρίς σφάλματα.')] },
-          ],
-          rules: [
-            { text: 'Ομάδες 3 έως 4 ατόμων, όχι ατομικά', sources: [brief(1, 'Οι ομάδες αποτελούνται από 3 έως 4 άτομα. Ατομικές εργασίες δεν γίνονται δεκτές.')] },
-            { text: 'Υποβολή μόνο από ένα μέλος της ομάδας', sources: [brief(2, 'Η υποβολή γίνεται από ένα μόνο μέλος κάθε ομάδας.')] },
-            { text: 'Εκπρόθεσμες εργασίες δεν βαθμολογούνται', sources: [brief(2, 'Εκπρόθεσμες εργασίες δεν θα βαθμολογηθούν.')] },
-          ],
-          instructions: [
-            { text: 'Διαλέξτε κατάστημα και γράψτε τι πρέπει να θυμάται', sources: [brief(1, 'Επιλέξτε ένα κατάστημα και καταγράψτε τις απαιτήσεις του.')] },
-            { text: 'Φτιάξτε το διάγραμμα οντοτήτων συσχετίσεων', sources: [brief(1, 'Σχεδιάστε το διάγραμμα οντοτήτων συσχετίσεων.')] },
-            { text: 'Γράψτε τουλάχιστον 10 ερωτήματα SQL', sources: [brief(2, 'Να περιληφθούν τουλάχιστον 10 ερωτήματα SQL.')] },
-          ],
-          grading: [
-            { text: 'Μετράει 30% στον τελικό βαθμό', sources: [brief(4, 'βαρύτητα 30%', { verified: false })] },
-          ],
+          task_proof: [{ text: 'Αναφορά σε PDF', sources: [brief(1, 'Η αναφορά παραδίδεται σε μορφή PDF και δεν ξεπερνά τις 15 σελίδες.')] }],
           deadlines: [
-            { what: 'Δήλωση ομάδας', due: iso(5, '23:59'), due_text: `έως ${greek(5)}`, status: 'confirmed', sources: [brief(1, `Οι ομάδες δηλώνονται έως ${greek(5)} και ώρα 23:59.`)] },
-            { what: 'Παράδοση εργασίας', due: iso(33, '23:59'), due_text: `έως ${greek(33)}`, status: 'changed', sources: [src('Νέα ημερομηνία παράδοσης', 1, `Η παράδοση της εργασίας μετατίθεται για τις ${greek(33)}.`, ago(9))] },
-            { what: 'Παρουσίαση', due: null, due_text: 'στο τελευταίο μάθημα', status: 'tentative', sources: [brief(4, 'Οι παρουσιάσεις θα γίνουν στο τελευταίο μάθημα.')] },
+            { what: 'Δήλωση ομάδας', due: iso(5, '23:59'), due_text: `έως ${greek(5)} και ώρα 23:59`, due_text_verified: true, status: 'confirmed', sources: [brief(1, `Οι ομάδες δηλώνονται έως ${greek(5)} και ώρα 23:59.`)] },
+            { what: 'Παράδοση εργασίας', due: iso(33, '23:59'), due_text: greek(33), due_text_verified: true, status: 'changed', sources: [news] },
+            { what: 'Παρουσίαση', due: null, due_text: 'στο τελευταίο μάθημα', due_text_verified: true, status: 'tentative', sources: [brief(1, 'Οι παρουσιάσεις θα γίνουν στο τελευταίο μάθημα.', { verified: false })] },
           ],
-          conflicts: [`Η εκφώνηση γράφει παράδοση ${greek(26)}, η νεότερη ανακοίνωση ${greek(33)}. Ισχύει η ανακοίνωση.`],
+          project_sources: [
+            { source_id: 'file:Εργασίες/Εκφώνηση εργασίας.md', role: 'brief', title: 'Εκφώνηση εργασίας.md', url: BRIEF_URL, kind: 'file', date: ago(24) },
+            { source_id: 'post:Νέα ημερομηνία παράδοσης', role: 'supporting', title: 'Νέα ημερομηνία παράδοσης', url: news.url!, kind: 'post', date: ago(9) },
+          ],
         },
       ],
     },
@@ -89,17 +91,15 @@ export function testCourses(date: Date): Course[] {
           id: 'mkt-plan',
           title: 'Σχέδιο μάρκετινγκ για νέο προϊόν',
           kind: 'group_project',
+          work_mode: 'group',
           obligation: 'optional',
-          summary: 'Διαλέγετε ένα προϊόν που δεν υπάρχει ακόμα στην Ελλάδα και δείχνετε πώς θα το λανσάρατε.',
-          deliverables: [{ text: 'Παρουσίαση έως 12 διαφάνειες', sources: [plan(2, 'Η παρουσίαση δεν ξεπερνά τις 12 διαφάνειες.')] }],
-          rules: [{ text: 'Ομάδες 4 έως 5 ατόμων', sources: [plan(1, 'Ομάδες 4 έως 5 ατόμων.')] }],
-          instructions: [
-            { text: 'Μιλήστε με τουλάχιστον 20 πιθανούς πελάτες', sources: [plan(1, 'Κάθε ομάδα μιλά με τουλάχιστον 20 πιθανούς πελάτες.')] },
-            { text: 'Προτείνετε τιμή, κανάλια και μήνυμα', sources: [plan(2, 'Προτείνετε τιμή, κανάλια διανομής και βασικό μήνυμα.')] },
-          ],
-          grading: [],
+          obligation_basis: [{ text: 'Προαιρετική', sources: [plan(1, 'Η εργασία είναι προαιρετική και δίνει έως 2 μονάδες bonus.')] }],
+          handin: [{ text: 'Παρουσίαση έως 12 διαφάνειες', sources: [plan(2, 'Η παρουσίαση δεν ξεπερνά τις 12 διαφάνειες.')] }],
+          task_proof: [{ text: 'Σχέδιο μάρκετινγκ', sources: [plan(1, 'Κάθε ομάδα μιλά με τουλάχιστον 20 πιθανούς πελάτες.')] }],
           deadlines: [{ what: 'Παράδοση διαφανειών', due: iso(15, '20:00'), due_text: `${greek(15)}, 20:00`, status: 'confirmed', sources: [plan(1, `Παράδοση έως ${greek(15)} στις 20:00.`)] }],
-          conflicts: [],
+          project_sources: [
+            { source_id: 'file:Εργασίες/Ομαδική εργασία.pdf', role: 'brief', title: 'Ομαδική εργασία.pdf', url: 'https://moodle.example/pluginfile.php/2/plan.pdf', kind: 'file', date: ago(1) },
+          ],
         },
       ],
     },
@@ -111,14 +111,14 @@ export function testCourses(date: Date): Course[] {
           id: 'stat-2',
           title: 'Δεύτερη σειρά ασκήσεων',
           kind: 'exercise_set',
-          summary: 'Οκτώ ασκήσεις στις κατανομές. Παραδίδονται ατομικά.',
-          deliverables: [{ text: 'Λύσεις σε ένα PDF', sources: [src('Ασκήσεις 2.pdf', 1, 'Οι λύσεις υποβάλλονται σε ένα αρχείο PDF.', ago(12))] }],
-          rules: [],
-          instructions: [],
-          grading: [],
+          work_mode: 'individual',
+          obligation: 'unclear',
+          handin: [{ text: 'Λύσεις σε ένα PDF', sources: [src('Ασκήσεις 2.pdf', 1, 'Οι λύσεις υποβάλλονται σε ένα αρχείο PDF.', ago(12))] }],
+          task_proof: [],
           deadlines: [{ what: 'Υποβολή', due: iso(9), due_text: greek(9), status: 'confirmed', sources: [src('Ασκήσεις 2.pdf', 1, `Υποβολή έως ${greek(9)}.`, ago(12))] }],
-          conflicts: [],
+          project_sources: [],
         },
+        // Saved before prompt version 4: the old long fields, no work mode, no source list.
         {
           id: 'stat-1',
           title: 'Πρώτη σειρά ασκήσεων',
@@ -185,6 +185,11 @@ export function testChanges(date: Date): ChangeEvent[] {
 export function testStatus(date: Date): Status {
   const at = new Date(date.getTime() - 10 * 60_000).toISOString()
   return { last_check: at, last_attempt: at, last_result: 'ok' }
+}
+
+/** What local `cue serve` can do that hosted cue cannot. */
+export function localStatus(date: Date): Status {
+  return { ...testStatus(date), capabilities: { pack: true, hide: true } }
 }
 
 /** Fake Supabase config & session for tests only (never hits the network). */

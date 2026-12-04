@@ -879,12 +879,29 @@ def _first_source(refs: Sequence[Mapping[str, Any]]) -> tuple[str, str, str]:
 
 
 def _project_source(proj: Mapping[str, Any]) -> tuple[str, str, str]:
-    for field in ("deadlines", "deliverables", "instructions", "rules", "grading"):
+    """The source to link a project event to: its hand-in proof first (version 4), then its
+    deadlines, its task, any listed brief, and the legacy fields of older extractions."""
+    for field in ("handin", "deadlines", "task_proof", "deliverables", "instructions", "rules"):
         for item in proj.get(field) or []:
             src = _first_source(item.get("sources") or [])
             if src[0]:
                 return src
+    briefs = sorted(
+        (s for s in proj.get("project_sources") or [] if s.get("source_id")),
+        key=lambda s: s.get("role") != "brief",
+    )
+    if briefs:
+        return _first_source(briefs)
     return "", str(proj.get("title") or ""), ""
+
+
+def _due_text_changed(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """An undated deadline whose wording changed in substance ("by the exam" -> "15 January"),
+    not a rewording: a new number, or words that no longer overlap."""
+    ta, tb = str(a.get("due_text") or ""), str(b.get("due_text") or "")
+    if normalise(ta) == normalise(tb) or not ta or not tb:
+        return False
+    return not _same_numbers(ta, tb) or _jaccard(ta, tb) < REWORD_SIMILARITY
 
 
 def _source_ids(item: Mapping[str, Any]) -> set[str]:
@@ -1224,6 +1241,24 @@ def diff_extractions(
                         before=p_due,
                         after=c_due,
                         id_key=(key, normalise(what), p_due, c_due),
+                        project_id=key,
+                    )
+                )
+            elif p_due is None and _due_text_changed(pd, cd):
+                p_text, c_text = str(pd.get("due_text")), str(cd.get("due_text"))
+                events.append(
+                    make_event(
+                        detected=when,
+                        category="project",
+                        kind="deadline_moved",
+                        title=f"{ptitle}: {what}",
+                        summary=f"{p_text} -> {c_text}",
+                        source_id=sid,
+                        source_title=stitle,
+                        source_url=surl,
+                        before=p_text,
+                        after=c_text,
+                        id_key=(key, normalise(what), normalise(p_text), normalise(c_text)),
                         project_id=key,
                     )
                 )

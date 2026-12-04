@@ -780,3 +780,66 @@ def test_near_copy_from_a_new_announcement_is_a_change() -> None:
     ]
     kinds = sorted(e.kind for e in diff_extractions(prev, curr, detected=DETECTED))
     assert kinds == ["rule_added", "rule_removed"]
+
+
+# ---------- prompt version 4 (classifier and index) ----------
+
+
+def _v4(due_text: str) -> dict[str, Any]:
+    ref = {
+        "source_id": "file:Projects/brief.pdf",
+        "page": 1,
+        "quote": "Η εργασία παραδίδεται στο eduportal",
+        "title": "brief.pdf",
+        "url": f"{MOODLE}/pluginfile.php/1/brief.pdf",
+        "verified": True,
+    }
+    return {
+        "course": {"id": 7, "shortname": "InfIntro", "fullname": "Intro CS"},
+        "generated": "2026-12-01T10:00:00+00:00",
+        "errors": [],
+        "prompt_version": 4,
+        "projects": [
+            {
+                "id": "p1",
+                "title": "Εργασία Εξαμήνου",
+                "kind": "group_project",
+                "work_mode": "group",
+                "handin": [{"text": "eduportal", "sources": [ref]}],
+                "deadlines": [
+                    {
+                        "what": "Παράδοση",
+                        "due": None,
+                        "due_text": due_text,
+                        "status": "tentative",
+                        "sources": [ref],
+                    }
+                ],
+                "project_sources": [{**ref, "role": "brief"}],
+            }
+        ],
+    }
+
+
+def test_v3_to_v4_switch_is_not_reported_as_changes() -> None:
+    prev = {**_base_extraction(), "prompt_version": 3}
+    assert diff_extractions(prev, _v4("Την ημέρα της εξέτασης"), detected=DETECTED) == []
+
+
+def test_undated_deadline_wording_change_is_detected_but_rewording_is_not() -> None:
+    prev = _v4("Παράδοση την ημέρα της εξέτασης")
+    same = _v4("παράδοση την ημέρα της εξέτασης.")
+    assert diff_extractions(prev, same, detected=DETECTED) == []
+    moved = _v4("Παράδοση έως 15 Ιανουαρίου")
+    (event,) = diff_extractions(prev, moved, detected=DETECTED)
+    assert event.kind == "deadline_moved"
+    assert event.before == "Παράδοση την ημέρα της εξέτασης"
+    assert event.after == "Παράδοση έως 15 Ιανουαρίου"
+
+
+def test_v4_project_events_link_to_the_handin_source() -> None:
+    prev = _v4("x")
+    prev["projects"] = []
+    (event,) = diff_extractions(prev, _v4("x"), detected=DETECTED)
+    assert event.kind == "project_added"
+    assert event.source["source_id"] == "file:Projects/brief.pdf"

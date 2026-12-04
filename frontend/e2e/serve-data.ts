@@ -3,7 +3,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { testChanges, testCourses, testEvents, testHackathons, testStatus } from './fixtures'
+import { BRIEF_TEXT, BRIEF_URL, testChanges, testCourses, testEvents, testHackathons, testStatus } from './fixtures'
 
 export const serveData = fileURLToPath(new URL('.data', import.meta.url))
 
@@ -23,6 +23,16 @@ export default function setup() {
     const events = changes.filter((e) => e.course.id === c.course.id).map(({ course: _c, ...e }) => e)
     write(join(dir, 'changes.json'), { course: c.course, events })
   }
+  // The database project's brief as a fetched course file, for its Copy for AI pack.
+  const db = join(serveData, 'courses', '901-SampleDB')
+  const brief = 'Εργασίες/Εκφώνηση εργασίας.md'
+  mkdirSync(join(db, 'files', 'Εργασίες'), { recursive: true })
+  writeFileSync(join(db, 'files', brief), BRIEF_TEXT)
+  const modified = Math.floor(date.getTime() / 1000) - 24 * 86_400
+  write(join(db, 'manifest.json'), {
+    files: { [BRIEF_URL]: { path: brief, filename: 'Εκφώνηση εργασίας.md', timemodified: modified, filesize: Buffer.byteLength(BRIEF_TEXT) } },
+  })
+  write(join(serveData, 'site_info.json'), { siteurl: 'https://moodle.example' })
   // A course that was fetched and never extracted.
   write(join(serveData, 'courses', '904-SampleAcc', 'course.json'), { id: 904, shortname: 'SampleAcc', fullname: 'Λογιστική' })
   const status = testStatus(date)

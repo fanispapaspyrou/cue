@@ -18,10 +18,27 @@ export interface SourcedText {
 
 export interface Deadline {
   what: string
+  /** For sorting, the calendar and "3 days": set only when the source gives a full date. */
   due: string | null
+  /** The teacher's own words for the date: what the student reads. */
   due_text: string
+  /** Prompt version 4: `due_text` was found word for word in a cited source. */
+  due_text_verified?: boolean
   status: 'confirmed' | 'tentative' | 'changed' | 'unknown'
   sources: Source[]
+}
+
+export type WorkMode = 'group' | 'individual' | 'either' | 'unclear'
+
+/** A course source that belongs to a project (prompt version 4; the backend derives it for older data). */
+export interface ProjectSource {
+  source_id: string
+  /** brief: the work's own instructions. supporting: a syllabus, lecture or post that mentions it. */
+  role: 'brief' | 'supporting'
+  title: string
+  url: string
+  kind: string
+  date: number
 }
 
 export type ProjectKind =
@@ -32,23 +49,57 @@ export type ProjectKind =
   | 'exam' // prompt version 1 only: exams are no longer listed
   | 'other'
 
+/** A project as the backend classifies it (prompt version 4): what it is, never a retelling of the
+ *  brief. The student's own chatbot reads the sources through Copy for AI. */
 export interface Project {
   /** Stable across re-runs, renames included (Phase 4). Missing only in data from before. */
   id?: string
   title: string
   kind: ProjectKind
-  summary: string
+  /** Group or individual, only when a source says so. Missing in data saved before version 4. */
+  work_mode?: WorkMode
+  work_mode_basis?: SourcedText[]
   /** Prompt version 2: where a source says it is handed in. Missing in older data. */
   handin?: SourcedText[]
   /** Prompt version 2: required, optional, or unclear (no source says). Missing in older data. */
   obligation?: 'required' | 'optional' | 'unclear'
   obligation_basis?: SourcedText[]
-  instructions: SourcedText[]
-  deliverables: SourcedText[]
-  rules: SourcedText[]
-  grading: SourcedText[]
+  task_proof?: SourcedText[]
   deadlines: Deadline[]
-  conflicts: string[]
+  project_sources?: ProjectSource[]
+  // Up to prompt version 3 (still in copies saved on a device, and in hosted rows). Never shown.
+  summary?: string
+  instructions?: SourcedText[]
+  deliverables?: SourcedText[]
+  rules?: SourcedText[]
+  grading?: SourcedText[]
+  conflicts?: string[]
+}
+
+/** `GET /api/projects/{id}/pack` (local `cue serve` only). */
+export interface PackResponse {
+  project_id: string
+  course_id: number
+  markdown: string
+  stats: {
+    chars: number
+    approx_tokens: number
+    files_full: number
+    files_excerpted: number
+    files_unreadable: number
+    announcements: number
+    other_links: number
+    truncated: boolean
+  }
+  sources: { source_id: string; title: string; url: string; mode: 'full' | 'excerpt' | 'unreadable' | 'announcement' }[]
+}
+
+/** `GET /api/hidden`: projects the student marked "Not a project". Title and course are null once
+ *  no extraction lists the project any more. */
+export interface HiddenProject {
+  id: string
+  title: string | null
+  course: { id: number; shortname: string; fullname: string } | null
 }
 
 export interface Course {
@@ -80,6 +131,9 @@ export interface Status {
   last_check: string | null
   last_attempt: string | null
   last_result: 'ok' | 'partial' | 'failed' | null
+  /** What this backend can do. Local `cue serve`: both. Hosted (no course text): neither.
+   *  Missing from older backends and saved copies: then neither. */
+  capabilities?: { pack: boolean; hide: boolean }
 }
 
 /** Proposed shapes: no backend produces these yet. */

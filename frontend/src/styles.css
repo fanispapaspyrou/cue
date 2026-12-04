@@ -327,7 +327,7 @@
     color: var(--on-accent);
   }
   .tile-none {
-    border: 1px solid var(--line);
+    border: 1px dashed var(--soft);
     background: var(--ground);
     color: var(--soft);
   }
@@ -800,6 +800,12 @@
     padding: 0.875rem 1rem;
     border-radius: var(--radius);
     background: var(--raised);
+  }
+  /* The one quote that shows the course asks for it: read before anything else on the page. */
+  .proof {
+    gap: 0.375rem;
+    max-width: 60ch;
+    margin: 1.75rem 0 0;
   }
   .briefs > li + li {
     border-top: 1px solid var(--line);

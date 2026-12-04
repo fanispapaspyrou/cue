@@ -110,7 +110,24 @@ def build_course(data: Path, cid: int = 7, short: str = "InfIntro") -> Path:
             {
                 "name": "Projects",
                 "summary": "<p>Everything about the <b>semester project</b>.</p>",
-                "modules": [{"name": "Brief", "modname": "resource", "description": ""}],
+                "modules": [
+                    {"name": "Brief", "modname": "resource", "description": ""},
+                    {
+                        "id": 90,
+                        "name": "Files",
+                        "modname": "resource",
+                        "description": "",
+                        # Every manifest file is still on Moodle (see sources.active_file_keys).
+                        "contents": [
+                            {
+                                "type": "file",
+                                "fileurl": key.replace("/content/-/", "/content/3/"),
+                                "filename": e["filename"],
+                            }
+                            for key, e in entries.items()
+                        ],
+                    },
+                ],
             }
         ],
     )
@@ -137,3 +154,17 @@ def build_course(data: Path, cid: int = 7, short: str = "InfIntro") -> Path:
     write(snap / "assignments.json", [])
     write(snap / "pages.json", [])
     return cdir
+
+
+def offer_file(cdir: Path, url: str, filename: str) -> None:
+    """List a file in the newest snapshot, as Moodle does for every file still in the course."""
+    snap = sorted((cdir / "snapshots").iterdir())[-1]
+    contents = json.loads((snap / "contents.json").read_text(encoding="utf-8"))
+    contents[0]["modules"].append(
+        {
+            "id": 91 + len(contents[0]["modules"]),
+            "modname": "resource",
+            "contents": [{"type": "file", "fileurl": url, "filename": filename}],
+        }
+    )
+    write(snap / "contents.json", contents)

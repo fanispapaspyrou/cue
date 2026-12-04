@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Link, useLocation, useViewTransitionState } from 'react-router'
 import { isSoon } from './agenda'
 import { courseName, type Item, nextLabel, timeLeft, warning } from './feed'
+import { workMode } from './markdown'
 import { NewMark } from './parts'
 import { useApp } from './state'
 import { useText } from './text'
@@ -15,7 +16,7 @@ export function useMoving(item: Item): (part: 'title' | 'when') => { viewTransit
 }
 
 /** A page of a wall calendar: the one thing you look for in every list. Ciel when it is close.
- *  When a project has no fixed date yet, shows a calm calendar glyph instead of a broken "?". */
+ *  Without a fixed date it stays an empty page: the words beside it say when. */
 export function Tile({ at, soon = false, over = false, style }: { at: Moment | null; soon?: boolean; over?: boolean; style?: React.CSSProperties }) {
   const t = useText()
   return (
@@ -25,12 +26,7 @@ export function Tile({ at, soon = false, over = false, style }: { at: Moment | n
           <span className="tile-day">{new Date(at.ms).getUTCDate()}</span>{' '}
           <span className="tile-month">{formatWall(at.ms, t.locale, { month: 'short' })}</span>
         </>
-      ) : (
-        <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="4" y="5.5" width="16" height="14.5" rx="2" />
-          <path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5M9.5 15h5" />
-        </svg>
-      )}
+      ) : null}
     </span>
   )
 }
@@ -71,11 +67,12 @@ function ItemRow({ item, details, compact, showTile }: { item: Item; details: bo
   // avoiding repetitive boxes on every undated exam-period project.
   const rawFlag = !item.over && item.deadline ? warning(item.deadline, t) : ''
   const flag = hasDate || item.deadline?.status === 'changed' ? rawFlag : ''
-  const at = hasDate ? dayAndTime(item.next!, t.locale) : item.deadline?.due_text || item.deadline?.due || t.noDate
+  // The teacher's own words when there are any: "the day of the exam" says more than a date cue made up.
+  const at = item.deadline?.due_text.trim() || (hasDate ? dayAndTime(item.next!, t.locale) : item.deadline?.due || t.noDate)
   const left = timeLeft(item, now, t)
   const summary = item.section === 'events' ? item.event.summary : item.section === 'hackathons' ? item.hackathon.summary : ''
   const obligation = item.section === 'projects' && item.project.obligation && item.project.obligation !== 'unclear' ? item.project.obligation : null
-  const kind = item.section === 'projects' ? t.projectKinds[item.project.kind] : ''
+  const kind = item.section === 'projects' ? t.workMode[workMode(item.project)] : ''
 
   if (compact) {
     return (

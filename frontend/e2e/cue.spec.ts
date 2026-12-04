@@ -1,10 +1,10 @@
+import { localStatus } from './fixtures'
 import { expect, type Page, test } from './setup'
 
 const isoIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
 
 const project = (title: string, days: number) => ({
-  title, kind: 'group_project', summary: 'Summary', instructions: [], deliverables: [], grading: [], conflicts: [],
-  rules: [{ text: 'A rule', sources: [{ source_id: 'post:1', page: 1, quote: 'exact words', verified: false, title: 'Post', url: 'https://example.com/post', date: 0 }] }],
+  title, kind: 'group_project', work_mode: 'group', obligation: 'unclear', handin: [], task_proof: [], project_sources: [],
   deadlines: [{ what: 'Report', due: isoIn(days), due_text: '', status: 'confirmed', sources: [{ source_id: 'post:1', page: 1, quote: 'the report', verified: true }] }],
 })
 const course = (projects: object[], errors: string[] = []) => ({
@@ -103,19 +103,6 @@ test('a day on home opens the calendar from the top on wide screens', async ({ p
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
 })
 
-test('a long part of a project opens in full when asked', async ({ page }) => {
-  const long = { ...project('Long one', 4), rules: Array.from({ length: 12 }, (_, i) => ({ text: `Rule number ${i + 1}.`, sources: [{ source_id: 'post:1', page: 1, quote: 'q', verified: true }] })) }
-  await serve(page, [course([long])])
-  await page.goto('/projects')
-  await page.getByRole('link', { name: 'Long one' }).click()
-  await page.getByText('Extracted checklist & professor quotes').click()
-  await expect(page.getByText('Rule number 6.')).toBeVisible()
-  await expect(page.getByText('Rule number 7.')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Show 6 more' }).click()
-  await expect(page.getByText('Rule number 12.')).toBeVisible()
-  await expect(page.locator('summary', { hasText: 'Rule number 7.' })).toBeFocused()
-})
-
 test('joining a team on an opportunity asks who you are once, shows contacts, survives a reload, and can be undone', async ({ page }) => {
   await page.goto('/hackathons/city-hack')
   await page.getByRole('button', { name: 'Find a team' }).click()
@@ -131,33 +118,30 @@ test('joining a team on an opportunity asks who you are once, shows contacts, su
   await expect(page.getByRole('button', { name: /^Join: Σοφία/ })).toBeVisible()
 })
 
-test('real data: obligation, hand-in, official briefs, breakdown drawer, incomplete courses and Copy for AI', async ({ page }) => {
+test('a project page: what cue can prove, one quote with its link, the sources, and only links to copy when hosted', async ({ page }) => {
   const enriched = {
     ...project('Real project', 4),
     obligation: 'required',
-    obligation_basis: [{ text: 'Required', sources: [{ source_id: 'post:1', page: 1, quote: 'mandatory for all', verified: true, title: 'Brief post', url: 'https://example.com/post' }] }],
-    handin: [{ text: 'Upload on eduportal', sources: [{ source_id: 'post:1', page: 1, quote: 'upload to eduportal', verified: true, title: 'Brief post', url: 'https://example.com/post' }] }],
+    handin: [{ text: 'Upload on eduportal', sources: [{ source_id: 'post:1', page: 1, quote: 'upload to eduportal by Friday', verified: true, title: 'Brief post', url: 'https://example.com/post' }] }],
+    project_sources: [{ source_id: 'file:brief.pdf', role: 'brief', title: 'Brief.pdf', url: 'https://example.com/brief.pdf', kind: 'file', date: 0 }],
+    // Saved by an older cue: never shown again.
+    summary: 'An AI retelling of the brief',
+    rules: [{ text: 'An AI rule', sources: [] }],
   }
   await serve(page, [course([enriched], ['projects not built'])])
   await page.goto('/projects')
   await expect(page.getByText("Test course couldn't be read fully")).toBeVisible()
   await expect(page.getByText('Required', { exact: true })).toBeVisible()
+  await expect(page.getByText('Group', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Real project' }).click()
-  await expect(page.getByText('Upload on eduportal')).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Official Moodle briefs' })).toBeVisible()
-  await expect(page.getByRole('link', { name: /Brief post/ })).toHaveAttribute('href', 'https://example.com/post')
-  // Expanding the obligation badge reveals the professor's quote.
-  await page.getByRole('button', { name: 'Required' }).click()
-  await expect(page.getByText('«mandatory for all»')).toBeVisible()
-  // Detailed breakdown is collapsed by default and opens on click.
-  const breakdown = page.locator('details.breakdown')
-  await breakdown.locator('summary').first().click()
-  await expect(breakdown.getByText('check the original', { exact: true })).toBeVisible()
-  await breakdown.getByText('A rule').click()
-  await expect(breakdown.getByText('«exact words»')).toBeVisible()
-  await expect(breakdown.getByRole('link', { name: 'Open on Moodle' })).toHaveAttribute('href', 'https://example.com/post')
-  // Only Copy for AI is shown in the project page (no Download .md button), with clipboard feedback and error fallback.
-  await expect(page.locator('main').getByRole('button', { name: /Download|\.md/ })).toHaveCount(0)
+  await expect(page.getByText('«upload to eduportal by Friday»')).toBeVisible()
+  await expect(page.locator('.proof').getByRole('link', { name: 'Open on Moodle' })).toHaveAttribute('href', 'https://example.com/post')
+  await expect(page.getByRole('heading', { name: 'Sources on Moodle' })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Brief\.pdf \(Brief · File\)/ })).toHaveAttribute('href', 'https://example.com/brief.pdf')
+  for (const gone of ['An AI retelling of the brief', 'An AI rule']) await expect(page.getByText(gone)).toHaveCount(0)
+  // Hosted cue cannot hide: only local cue keeps the list.
+  await expect(page.getByRole('button', { name: 'Not a project' })).toHaveCount(0)
+
   await page.evaluate(() => {
     const copied: string[] = []
     Object.defineProperty(navigator, 'clipboard', {
@@ -167,18 +151,68 @@ test('real data: obligation, hand-in, official briefs, breakdown drawer, incompl
     Object.assign(window, { copiedMarkdown: copied })
   })
   await page.getByRole('button', { name: 'Copy for AI' }).click()
-  await expect(page.getByRole('button', { name: 'Copied for AI' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
+  await expect(page.getByText('Copied the links.', { exact: false })).toBeVisible()
   const copiedText = await page.evaluate(() => (window as unknown as { copiedMarkdown: string[] }).copiedMarkdown[0])
-  expect(copiedText).toContain('> exact words')
-  expect(copiedText).toContain('Guide for AI assistant')
+  expect(copiedText).toContain('# Real project')
+  expect(copiedText).toContain('Open the official course sources below.')
+  expect(copiedText).toContain('[Brief.pdf](<https://example.com/brief.pdf>)')
+  expect(copiedText).not.toContain('An AI')
+
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download .md' }).click()
+  expect((await download).suggestedFilename()).toBe('Real project.md')
+
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: () => Promise.reject(new Error('denied')) },
     })
   })
-  await page.getByRole('button', { name: /Copy for AI|Copied for AI/ }).click()
-  await expect(page.getByText("Couldn't copy to clipboard. Check browser permissions and try again.")).toBeVisible()
+  await page.getByRole('button', { name: /Copy for AI|Copied/ }).click()
+  await expect(page.getByText("Couldn't copy. Download the .md file instead.")).toBeVisible()
+})
+
+test('local cue: Copy for AI copies the pack, and "Not a project" hides at once, with Undo', async ({ page }) => {
+  await page.route(/\/api\/status(\?.*)?$/, (r) => r.fulfill({ json: localStatus(new Date()) }))
+  const pack = { project_id: 'db-shop', course_id: 901, markdown: '# The pack\n', sources: [] }
+  const stats = { chars: 11, approx_tokens: 12_400, files_full: 2, files_excerpted: 1, files_unreadable: 0, announcements: 4, other_links: 3, truncated: false }
+  await page.route('**/api/projects/db-shop/pack', (r) => r.fulfill({ json: { ...pack, stats } }))
+  const calls: string[] = []
+  let hidden = false
+  await page.route('**/api/projects/db-shop/hide', (r) => {
+    const method = r.request().method()
+    calls.push(`${method} ${r.request().headers()['x-cue-request']}`)
+    hidden = method === 'POST'
+    return r.fulfill({ json: { id: 'db-shop', hidden } })
+  })
+  const shop = { id: 'db-shop', title: 'Βάση δεδομένων για ένα μικρό κατάστημα', course: { id: 901, shortname: 'SampleDB', fullname: 'Βάσεις Δεδομένων' } }
+  await page.route('**/api/hidden', (r) => r.fulfill({ json: hidden ? [shop] : [] }))
+
+  await page.goto('/projects/db-shop')
+  await expect(page.getByText('3 files, 4 announcements, about 12K tokens')).toBeVisible()
+  await page.evaluate(() => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (text: string) => Promise.resolve(void copied.push(text)) },
+    })
+    Object.assign(window, { copiedMarkdown: copied })
+  })
+  await page.getByRole('button', { name: 'Copy for AI' }).click()
+  await expect(page.getByText('Copied. Paste it into your chatbot.')).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { copiedMarkdown: string[] }).copiedMarkdown)).toEqual(['# The pack\n'])
+
+  await page.getByRole('button', { name: 'Not a project' }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+  const row = page.getByRole('link', { name: shop.title })
+  await expect(row).toHaveCount(0)
+  await expect(page.getByText(`Hidden: ${shop.title}`)).toBeVisible()
+  await expect(page.getByText('Hidden by you (1)')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(row).toBeVisible()
+  await expect(page.getByText('Hidden by you (1)')).toHaveCount(0)
+  expect(calls).toEqual(['POST 1', 'DELETE 1'])
 })
 
 test('course filter hides courses across pages, persists across reload, handles past-only courses and empty fortnight', async ({ page }) => {

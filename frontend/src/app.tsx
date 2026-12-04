@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createBrowserRouter, Navigate, Outlet, ScrollRestoration, useLocation } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
-import { announcement, buildFeed, type Data, type Feed, isNew, isNewChange } from './feed'
+import { announcement, buildFeed, type Data, type Feed, isNew, isNewChange, type Removed, withoutProject, withProject } from './feed'
 import { ChangesPage } from './changes'
 import { AccountPage } from './account'
 import { CalendarPage } from './calendar-page'
@@ -9,10 +9,10 @@ import { Home } from './home'
 import { ItemPage } from './item'
 import { OpportunitiesPage } from './opportunities-page'
 import { ProjectsPage } from './projects-page'
-import { loadData, UnauthorizedError } from './load'
+import { loadData, setProjectHidden, UnauthorizedError } from './load'
 import { Login } from './login'
 import { Start } from './start'
-import { Note } from './note'
+import { Note, say } from './note'
 import { notify, useNotify } from './notify'
 import { clearSaved, readSaved, save } from './saved'
 import { authEnabled, signOut, useSession } from './session'
@@ -87,13 +87,22 @@ export function App() {
   // Loads can overlap, for example when a laptop wakes up. An older one never undoes a newer one.
   const started = useRef(0)
   const applied = useRef(0)
+  /** Hides and unhides the backend may not know yet. A load that started before the backend
+   *  saved one would undo it on screen, so until a later load comes back they are applied to
+   *  every load. `since`: the last load started before the backend answered. */
+  const pending = useRef(new Map<string, { hide: boolean; removed: Removed | null; since: number }>())
   const load = useCallback(async () => {
     if (!canLoad) return
     const run = ++started.current
     try {
       // The saved copy fills in for a list that fails, so one bad answer never empties it.
-      const fresh = await loadData(last.current ?? (await readSaved())?.data ?? null, token)
+      let fresh = await loadData(last.current ?? (await readSaved())?.data ?? null, token)
       if (run < applied.current) return
+      for (const [id, change] of pending.current) {
+        if (run > change.since) pending.current.delete(id) // asked after the backend saved it
+        else if (change.hide) fresh = withoutProject(fresh, id).data
+        else if (change.removed) fresh = withProject(fresh, change.removed)
+      }
       applied.current = run
       last.current = fresh
       setData(fresh)
@@ -181,6 +190,61 @@ export function App() {
 
   const showAllCourses = useCallback(() => setHiddenCourses(() => NONE_IDS), [setHiddenCourses])
 
+  const [hiddenRevision, setHiddenRevision] = useState(0)
+  /** Shows new data at once and keeps it for offline use. A load already on its way started before
+   *  this change, so it may not undo it. */
+  const replaceData = useCallback((next: Data) => {
+    applied.current = ++started.current
+    last.current = next
+    setData(next)
+    void save(next)
+  }, [])
+
+  const unhide = useCallback(
+    async (projectId: string, removed: Removed | null) => {
+      const before = last.current
+      if (removed && before) replaceData(withProject(before, removed))
+      pending.current.set(projectId, { hide: false, removed, since: Infinity })
+      try {
+        await setProjectHidden(projectId, false)
+      } catch {
+        pending.current.delete(projectId)
+        if (before) replaceData(before)
+        say(t.hideFailed)
+        return
+      }
+      pending.current.set(projectId, { hide: false, removed, since: started.current })
+      setHiddenRevision((n) => n + 1)
+      // Hidden before this visit: only the backend still has it.
+      if (!removed) void load()
+    },
+    [replaceData, load, t],
+  )
+
+  const hideProject = useCallback(
+    (projectId: string, title: string) => {
+      const before = last.current
+      if (!before) return
+      const { data: next, removed } = withoutProject(before, projectId)
+      replaceData(next)
+      pending.current.set(projectId, { hide: true, removed, since: Infinity })
+      setProjectHidden(projectId, true).then(
+        () => {
+          pending.current.set(projectId, { hide: true, removed, since: started.current })
+          setHiddenRevision((n) => n + 1)
+          say(t.hidden(title), { label: t.undo, run: () => void unhide(projectId, removed) })
+        },
+        () => {
+          pending.current.delete(projectId)
+          if (removed && last.current) replaceData(withProject(last.current, removed))
+          say(t.hideFailed)
+        },
+      )
+    },
+    [replaceData, unhide, t],
+  )
+  const unhideProject = useCallback((projectId: string) => unhide(projectId, null), [unhide])
+
   const state = useMemo<AppState>(
     () => ({
       feed,
@@ -197,8 +261,11 @@ export function App() {
       toggleCourse,
       showAllCourses,
       toggleLang: () => setLang((l) => (l === 'el' ? 'en' : 'el')),
+      hideProject,
+      unhideProject,
+      hiddenRevision,
     }),
-    [feed, failed, savedAt, load, now, opened, date, markOpened, hiddenCourses, toggleCourse, showAllCourses, setLang],
+    [feed, failed, savedAt, load, now, opened, date, markOpened, hiddenCourses, toggleCourse, showAllCourses, setLang, hideProject, unhideProject, hiddenRevision],
   )
 
   return (

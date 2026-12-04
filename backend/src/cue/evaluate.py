@@ -37,10 +37,14 @@ class CourseScore:
 
 def _haystack(project: dict[str, Any], titles: dict[str, str]) -> str:
     parts = [str(project.get("title") or "")]
-    for key in ("handin", "instructions", "deliverables"):
+    # Version 4 proof fields, then the legacy ones (version 3 and before) for older files.
+    for key in ("handin", "task_proof", "instructions", "deliverables"):
         for item in project.get(key) or []:
             for ref in item.get("sources") or []:
                 parts.append(titles.get(str(ref.get("source_id")), str(ref.get("source_id"))))
+    for ref in project.get("project_sources") or []:
+        sid = str(ref.get("source_id"))
+        parts.append(str(ref.get("title") or "") or titles.get(sid, sid))
     return fold(" | ".join(parts))
 
 
