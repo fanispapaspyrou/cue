@@ -44,7 +44,7 @@ export function Landing() {
                 })
               }
             >
-              {needsSignIn ? t.signIn : t.landing.browser}
+              {t.landing.browser}
             </button>
           </div>
           <p role="status" className="mt-4 max-w-md">
