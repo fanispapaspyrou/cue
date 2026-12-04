@@ -77,7 +77,7 @@ In scope:
    deliverables, deadlines (ISO date/time when known, the original wording always, and whether it
    is confirmed, tentative or changed by a later announcement), team and submission rules, grading
    weight, and sources. When sources disagree, the newest one wins and the conflict is listed.
-   Cached by a hash of its inputs.
+   Cached by a hash of its inputs, prompt version and model.
 6. **Verification (no trust in the model).** Every quote must appear (letters and digits only,
    no accents, case-folded) in the cited source, with parts around "..." in order. A quote under
    12 such characters proves nothing and fails. If it is on another page than cited, `page` is
@@ -91,8 +91,8 @@ In scope:
 9. **Safety.** Text and notes come from `data/` and stay there (git-ignored). The Anthropic key is
    read from the environment, `.env` or an `ant auth login` profile and never printed or saved.
 
-Models (decided 2026-12-02): stage 1 `claude-haiku-5-5` (cheap, reads every source),
-stage 2 `claude-opus-5-5`. First full run (2026-12-03): 146 calls, 1.32M input + 107K output tokens, $1.29;
+Models (decided 2026-12-02, changed 2026-12-04): both stages run on `claude-haiku-5-5`. Until
+2026-12-04 stage 2 ran on `claude-opus-5-5`; see "Haiku-only extraction" below. First full run (2026-12-03): 146 calls, 1.32M input + 107K output tokens, $1.29;
 a second run made 0 calls. Later runs only pay for new or changed sources.
 Key: `ANTHROPIC_API_KEY` in `.env` (or the environment).
 
@@ -117,7 +117,7 @@ How it is enforced:
 - Stage 1 splits facts into `task` (what to do) and `handin` (proof it is handed in), plus
   `obligation` and `assessment`. A linked page is dated by its own text and server date; the
   lesson that links to it is context, never year evidence.
-- Stage 2 (Opus) gets the full text of every relevant source up to 30K characters (longer ones:
+- Stage 2 gets the full text of every relevant source up to 30K characters (longer ones:
   the pages with facts or hand-in words), and also any source stage 1 called irrelevant whose
   text has hand-in words (παραδοτέο, υποβολή, προθεσμία, εργασία εξαμήνου, ...). It returns each
   project with `handin`, `obligation` (required / optional / unclear) and `obligation_basis`, and
@@ -131,8 +131,27 @@ How it is enforced:
   project (required), MarkIntro group project (optional), InfIntro semester project (required);
   drop Math I Excel/MATLAB sheets, πρόοδος and "εργασίες στο σπίτι", the InfIntro Ηλεκτρονική
   Υποστήριξη / Unix part, and every exam.
-- Models unchanged: Haiku 5.5 screens, Opus 5.5 decides (it is stronger than Sonnet 5.5). Stage 1
-  moves to Sonnet only if `cue eval` shows Haiku missing a real project.
+- Models: Haiku 5.5 for both stages since 2026-12-04 (see "Haiku-only extraction"). A stage moves
+  to a stronger model only if `cue eval` shows Haiku missing a real project or keeping a false one.
+
+**Haiku-only extraction (decided 2026-12-04).** Stage 2 moved from Opus 5.5 to Haiku 5.5 to keep
+cue under ~$1/month for one student (Opus cost ~$0.26-0.47 per changed course, ~$10-15/month).
+Evidence: on a copy of `data/` with stage 1 notes cached and no earlier project titles in the
+prompt, two clean Haiku stage 2 runs both scored 12/12 on `cue eval` (Opus: 11/12, it kept the
+InfIntro Unix support item), with the same 3 projects, obligations and deadlines, and no false
+projects. Cost: $0.07-0.08 for all 5 courses (288K input, 83-102K output tokens). Titles are
+worded differently between fresh runs; normal runs pass the previous titles back, which keeps
+them stable. Only keep/drop/obligation is graded; instructions, deliverables, rules and grading
+text are not, so the UI should lean on the sources (Copy for AI) rather than those fields.
+Haiku has no server-side refusal fallback, so a refusal fails that course's stage 2 like any
+other error and is retried on the next check (hourly; a refusal that repeats costs ~$0.01 per
+attempt until the course text changes, so watch `extract_log.json` for one). Stage 2 keeps effort `high`; `max_tokens` is 64K.
+Change detection skips the project diff when the stage 2 model differs (like a prompt version
+change): the new model rewords every deliverable and rule, which logged 22 false "added/removed"
+events on the first live Haiku run (removed from `changes.json` before publishing). Trade-off,
+same as for a prompt version change: a real project change made in the very run that switches
+model is not logged as a project event (the raw announcement or file event still is). Live result
+2026-12-04 after the switch: `cue eval` 12/12, $0.08 for all 5 courses.
 
 **Linked pages (fetch).** Teachers sometimes put tasks on a page the course links to (InfIntro's
 "Περιεχόμενα οπτικού υλικού" on prometheus.dmst.aueb.gr). `cue fetch` follows links found in
@@ -147,7 +166,7 @@ same host check; a bad URL or header on one link is counted as failed, never fai
 **Side effects.** Change detection skips a diff when `prompt_version` differs (a rule change is not a
 course change, so v1 -> v2 does not report dropped exams as "project removed"). The `--max-cost`
 estimate for stage 2 is sized from the real prompt (cached notes plus unscreened sources with
-hand-in words, Opus price, ~8K output tokens) instead of a flat $0.15.
+hand-in words, the stage 2 model's price, ~20K output tokens on Haiku) instead of a flat $0.15.
 
 Result 2026-12-03: `cue eval` went from 0/12 to 11/12 (live run, $2.34). Every false positive is
 gone and the three real projects are kept with the right obligation. The one failure, InfIntro

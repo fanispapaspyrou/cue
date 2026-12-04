@@ -128,7 +128,8 @@ class FakeLLM:
     def __init__(
         self, fail_titles: tuple[str, ...] = (), projects: dict[str, Any] | None = None
     ) -> None:
-        self.calls: list[tuple[str, str]] = []
+        self.calls: list[tuple[str, str]] = []  # (stage, user prompt)
+        self.models: list[str] = []
         self.fail_titles = fail_titles
         self.projects = projects or PROJECTS
         self.notes = {"brief.pdf": BRIEF_NOTES, "Deadline moved": POST_NOTES}
@@ -136,7 +137,9 @@ class FakeLLM:
     def parse(
         self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
     ) -> tuple[T, Usage]:
-        self.calls.append((model, user))
+        # Both stages run on the same model now, so calls are told apart by stage, not model.
+        self.calls.append(("screen" if schema is SourceNotes else "assemble", user))
+        self.models.append(model)
         if schema is SourceNotes:
             title = user.split("Source: ", 1)[1].split("\n", 1)[0]
             if title in self.fail_titles:
@@ -158,7 +161,7 @@ class FakeLLM:
 
 def screened_titles(llm: FakeLLM) -> list[str]:
     return sorted(
-        u.split("Source: ", 1)[1].split("\n", 1)[0] for m, u in llm.calls if m == SCREEN_MODEL
+        u.split("Source: ", 1)[1].split("\n", 1)[0] for m, u in llm.calls if m == "screen"
     )
 
 
@@ -177,8 +180,9 @@ def test_extract_course_end_to_end(tmp_path: Path) -> None:
             "sheet.docx",
         ]
     )
-    assert [m for m, _ in llm.calls].count(ASSEMBLE_MODEL) == 1
-    assemble_input = next(u for m, u in llm.calls if m == ASSEMBLE_MODEL)
+    assert [m for m, _ in llm.calls].count("assemble") == 1
+    assert set(llm.models) == {SCREEN_MODEL, ASSEMBLE_MODEL} == {"claude-haiku-5-5"}
+    assemble_input = next(u for m, u in llm.calls if m == "assemble")
     assert 'source id="file:Projects/brief.pdf"' in assemble_input
     assert "lecture1.pptx" not in assemble_input  # not relevant
     assert "Old exam" not in assemble_input  # past year
@@ -232,7 +236,7 @@ def test_stage1_failure_skips_stage2_and_is_retried(tmp_path: Path) -> None:
     llm = FakeLLM(fail_titles=("sheet.docx",))
     ext = extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
     assert any("sheet.docx" in e and "boom" in e for e in ext.errors)
-    assert ASSEMBLE_MODEL not in [m for m, _ in llm.calls]
+    assert "assemble" not in [m for m, _ in llm.calls]
     retry = FakeLLM()
     ext = extract_course(cdir, retry, moodle_url=MOODLE, now=NOW)
     assert screened_titles(retry) == ["sheet.docx"] and ext.errors == []
@@ -310,7 +314,7 @@ def test_brief_with_loose_year_label_still_reaches_stage2(tmp_path: Path) -> Non
     llm = FakeLLM()
     llm.notes["brief.pdf"] = {**BRIEF_NOTES, "academic_year": "2026-27"}
     extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
-    assemble_input = next(u for m, u in llm.calls if m == ASSEMBLE_MODEL)
+    assemble_input = next(u for m, u in llm.calls if m == "assemble")
     assert 'source id="file:Projects/brief.pdf"' in assemble_input
 
 

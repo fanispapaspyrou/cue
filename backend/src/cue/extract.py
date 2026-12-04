@@ -25,15 +25,14 @@ from cue.fetch import read_json, skipped_courses, unique_stamp, utc_stamp, write
 from cue.sources import ATHENS, CourseSources, Source, academic_year, collect
 
 SCREEN_MODEL = "claude-haiku-5-5"
-ASSEMBLE_MODEL = "claude-opus-5-5"
+ASSEMBLE_MODEL = "claude-haiku-5-5"  # Haiku-only since 2026-12-04: same eval score as Opus
 PROMPT_VERSION = 2  # 2: hand-in rule, rejected list, obligation
 # USD per million tokens (input, output). Haiku 5.5 costs more above 100K input tokens.
 PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-haiku-5-5>100k": (0.50, 2.50),
-    "claude-opus-5-5": (4.00, 20.00),
 }
-STAGE2_OUTPUT_TOKENS = 8_000  # typical answer with projects and a rejected list
+STAGE2_OUTPUT_TOKENS = 20_000  # typical Haiku answer with projects and a rejected list
 CHARS_PER_TOKEN = 3.0  # rough, for --dry-run estimates only (Greek tokenises densely)
 FULL_TEXT_LIMIT = 30_000  # stage 2 gets the whole text of sources up to this many characters
 
@@ -169,7 +168,8 @@ class Usage:
 
 def price(model: str, input_tokens: int, output_tokens: int) -> float:
     key = f"{model}>100k" if input_tokens > 100_000 and f"{model}>100k" in PRICES else model
-    inp, out = PRICES.get(key, PRICES[ASSEMBLE_MODEL])  # unknown model: assume the dearest
+    # Unknown model: assume the dearest known price, so estimates never come out too low.
+    inp, out = PRICES.get(key, max(PRICES.values()))
     return (input_tokens * inp + output_tokens * out) / 1_000_000
 
 
@@ -200,18 +200,13 @@ class AnthropicLLM:
             "effort": effort,
             "format": {"type": "json_schema", "schema": a.transform_schema(schema)},
         }
-        extra: dict[str, Any] = {}
-        if model == ASSEMBLE_MODEL:
-            # On a safety decline the API re-runs the request on a fallback model.
-            extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         try:
             with self.client.beta.messages.stream(
                 model=model,
-                max_tokens=32_000,
+                max_tokens=64_000,  # stage 2 answers on Haiku run ~20K tokens
                 system=system,
                 messages=[{"role": "user", "content": user}],
                 output_config=config,
-                **extra,
             ) as stream:
                 msg = stream.get_final_message()
         except a.AuthenticationError as exc:
@@ -541,7 +536,7 @@ class CourseExtraction:
     errors: list[str] = field(default_factory=list)
     estimate_tokens: int = 0
     estimates: list[tuple[Source, int]] = field(default_factory=list)  # dry run, per source
-    needs_assemble: bool = False  # dry run: will the Opus project list be (re)built?
+    needs_assemble: bool = False  # dry run: will the stage-2 project list be (re)built?
     assemble_tokens: int = 0  # dry run: estimated stage 2 input tokens
     screen_count: int = 0  # sources sent (or to be sent) to stage 1
 

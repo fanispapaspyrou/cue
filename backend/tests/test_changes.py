@@ -20,7 +20,7 @@ from cue.changes import (
     record_raw_changes,
 )
 from cue.cli import main
-from cue.extract import ASSEMBLE_MODEL, extract_course
+from cue.extract import extract_course
 
 NOW = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
 DETECTED = NOW.isoformat(timespec="seconds")
@@ -522,6 +522,21 @@ def test_project_diff_ignores_pure_rewording() -> None:
     assert diff_extractions(prev, curr, detected=DETECTED) == []
 
 
+def test_project_diff_skips_a_stage2_model_switch() -> None:
+    prev = _base_extraction()
+    prev["models"] = {"screen": "claude-haiku-5-5", "assemble": "claude-opus-5-5"}
+    curr = json.loads(json.dumps(prev))
+    curr["models"]["assemble"] = "claude-haiku-5-5"
+    curr["projects"][0]["rules"] = []  # a new model words and splits rules its own way
+    assert diff_extractions(prev, curr, detected=DETECTED) == []
+    # The same edit on the same model is still a real change.
+    again = json.loads(json.dumps(curr))
+    again["projects"][0]["deliverables"] = []
+    assert {e.kind for e in diff_extractions(curr, again, detected=DETECTED)} == {
+        "deliverable_removed"
+    }
+
+
 def test_project_diff_ignores_errored_extractions() -> None:
     prev = _base_extraction()
     broken = {"projects": [], "errors": ["projects not built: API down"]}
@@ -605,7 +620,7 @@ def test_extraction_keeps_history_and_passes_previous_titles(tmp_path: Path) -> 
     )
     llm2 = FakeLLM()
     extract_course(cdir, llm2, moodle_url=MOODLE, now=t2)
-    assemble_calls = [u for m, u in llm2.calls if m == ASSEMBLE_MODEL]
+    assemble_calls = [u for m, u in llm2.calls if m == "assemble"]
     assert len(assemble_calls) == 1
     assert "Semester project" in assemble_calls[0]
     assert "Previous project titles" in assemble_calls[0]

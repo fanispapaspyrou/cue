@@ -34,6 +34,7 @@ from cue.config import (
     read_env_files,
 )
 from cue.extract import (
+    ASSEMBLE_MODEL,
     LLM,
     SCREEN_MODEL,
     AnthropicLLM,
@@ -219,9 +220,10 @@ def print_dry_run(exts: list[CourseExtraction]) -> None:
         for src, tokens in e.estimates:
             print(f"    screen    {src.id}  ~{tokens:,} tokens")
         if e.needs_assemble:
-            print("    assemble  project list (Opus)")
+            print(f"    assemble  project list ({ASSEMBLE_MODEL})")
     cost = estimate_cost(exts)
-    print(f"\nEstimated cost: ~${cost:.2f} (stage 1 on {SCREEN_MODEL}, stage 2 on Opus)")
+    models = f"stage 1 on {SCREEN_MODEL}, stage 2 on {ASSEMBLE_MODEL}"
+    print(f"\nEstimated cost: ~${cost:.2f} ({models})")
 
 
 def cmd_extract(args: argparse.Namespace) -> int:
