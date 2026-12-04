@@ -230,18 +230,23 @@ over a pack of the original text that "Copy for AI" builds.
 - Result 2026-12-04 (worktree copy of the data, Haiku 5.5): 14 calls, ~$0.07; `cue eval` 12/12.
 
 **Copy for AI pack** (`backend/src/cue/pack.py`, `GET /api/projects/{id}/pack`, local only).
-Read-only (a GET never writes a cache file) and never imported by `publish.py`. Reads metadata
-cheaply (extraction, manifest, links, the newest snapshot) and full text only for the project's
-sources and this year's announcements. Order: the starter prompt; the project snapshot (course,
-title, group or individual, required or optional, deadlines verbatim); briefs in full with
-`[page N]` markers; supporting files in full up to 15K characters, otherwise their fact and
-hand-in pages ±1 with "[Excerpt: showing X of Y pages — open full file on Moodle: url]";
-unreadable files (scanned, `.xls`, `.java`...) listed with their link; this year's announcements
-in full, newest first, with replies and short attachments (a note when Moodle returned its 50-post
-limit); everything else in the course as titles and links only (files by section, linked pages,
-URL modules, Moodle pages, assignments). Soft budget 55K characters. Tokens and local paths are
-stripped; `redact_pii` is **not** run (it would remove the teacher's submission email). Measured:
-ManIntro 42K characters (~14K tokens), MarkIntro 47K, InfIntro 21K.
+Read-only (a GET never writes a cache file) and never imported by `publish.py`. Because Moodle
+links require a student login and no external chatbot can open them, the pack puts as much real
+course text as fits directly into the copy (soft budget 150K characters, ~50K Greek tokens).
+Order: starter prompt (explicitly noting that Moodle links require login so the AI relies on the
+pasted text); project snapshot (course, title, group or individual, required or optional, deadlines
+verbatim); project briefs in full with `[page N]` markers; supporting project sources in full up to
+50K characters (only huge files above 50K are excerpted around fact and hand-in pages ±1);
+unreadable files beside the project (`scanned`, `.java`...) listed with their link; this year's
+announcements in full, newest activity (including replies) first, with attached files up to 25K
+characters (plus a note when Moodle returned its 50-post limit); course page, Moodle pages,
+assignments, and non-past fetched university linked pages (up to 30K each) in full; other non-past
+course files while within budget (non-lecture and relevant files first, then lecture slides — up to
+30K each in full, or fact/hand-in excerpts when larger); and anything not pasted (external URLs,
+binary/scanned/past-year/omitted files) clearly flagged as login-gated Moodle links the student can
+upload if needed. Tokens and local paths are stripped; `redact_pii` is **not** run (it would remove
+the teacher's submission email). Measured: ManIntro 152K characters (15 files full), MarkIntro 116K
+(14 files full), InfIntro 161K (14 sources full + 12 announcements).
 
 **"Not a project"** (`POST`/`DELETE /api/projects/{id}/hide`, `GET /api/hidden`, local only): the
 same `hidden_projects.json` as `cue hide`. Ids must match `^[A-Za-z0-9_-]{1,64}$`. Mutations need

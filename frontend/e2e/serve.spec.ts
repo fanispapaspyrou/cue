@@ -52,7 +52,8 @@ test('Copy for AI copies the pack cue serve builds from the course files', async
   await page.getByRole('button', { name: 'Copy for AI' }).click()
   await expect(page.getByText('Copied. Paste it into your chatbot.')).toBeVisible()
   const [pack] = await copied(page)
-  expect(pack).toContain('Read these official course sources')
+  expect(pack).toContain('Read the official course text pasted below')
+  expect(pack).toContain('Moodle links (edu.dmst.aueb.gr) require a student login')
   // The brief itself, word for word, with its Moodle link: not a retelling.
   expect(pack).toContain('Η υποβολή γίνεται ηλεκτρονικά στο eduportal από ένα μόνο μέλος.')
   expect(pack).toContain('https://moodle.example/pluginfile.php/1/mod_resource/content/1/brief.md')

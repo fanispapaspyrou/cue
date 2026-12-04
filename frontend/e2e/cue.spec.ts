@@ -152,10 +152,10 @@ test('a project page: what cue can prove, one quote with its link, the sources, 
   })
   await page.getByRole('button', { name: 'Copy for AI' }).click()
   await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
-  await expect(page.getByText('Copied the links.', { exact: false })).toBeVisible()
+  await expect(page.getByText('Copied links only', { exact: false })).toBeVisible()
   const copiedText = await page.evaluate(() => (window as unknown as { copiedMarkdown: string[] }).copiedMarkdown[0])
   expect(copiedText).toContain('# Real project')
-  expect(copiedText).toContain('Open the official course sources below.')
+  expect(copiedText).toContain('Moodle links below require a student login')
   expect(copiedText).toContain('[Brief.pdf](<https://example.com/brief.pdf>)')
   expect(copiedText).not.toContain('An AI')
 
