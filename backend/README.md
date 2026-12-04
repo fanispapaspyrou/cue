@@ -20,7 +20,7 @@ uv run cue schedule install --every 60  # macOS launchd agent (logs -> data/logs
 | `moodle.py` | Moodle REST client (POST, token never in URLs or output). |
 | `fetch.py` | `cue fetch`: courses, contents, announcements, files with a manifest and snapshots. |
 | `sources.py` | Turns fetched data into citable text sources (PDF pages, PPTX slides, DOCX, posts). |
-| `extract.py` | `cue extract`: Claude stage 1 (Haiku, per source) and stage 2 (Opus, per course), caching, quote checks. |
+| `extract.py` | `cue extract`: Claude stage 1 (Haiku, per source) and stage 2 (Haiku, per course), caching, quote checks. |
 | `changes.py` | Raw snapshot diffs, project extraction diffs, append-only `changes.json`, plain-language formatting. |
 | `check.py` | `cue check`: `core_course_get_updates_since` poll, daily full fetch, cost guard, `--notify`. |
 | `schedule.py` | `cue schedule`: macOS launchd agent install/uninstall/status. |

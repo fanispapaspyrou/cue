@@ -522,6 +522,21 @@ def test_project_diff_ignores_pure_rewording() -> None:
     assert diff_extractions(prev, curr, detected=DETECTED) == []
 
 
+def test_project_diff_skips_a_stage2_model_switch() -> None:
+    prev = _base_extraction()
+    prev["models"] = {"screen": "claude-haiku-5-5", "assemble": "claude-opus-5-5"}
+    curr = json.loads(json.dumps(prev))
+    curr["models"]["assemble"] = "claude-haiku-5-5"
+    curr["projects"][0]["rules"] = []  # a new model words and splits rules its own way
+    assert diff_extractions(prev, curr, detected=DETECTED) == []
+    # The same edit on the same model is still a real change.
+    again = json.loads(json.dumps(curr))
+    again["projects"][0]["deliverables"] = []
+    assert {e.kind for e in diff_extractions(curr, again, detected=DETECTED)} == {
+        "deliverable_removed"
+    }
+
+
 def test_project_diff_ignores_errored_extractions() -> None:
     prev = _base_extraction()
     broken = {"projects": [], "errors": ["projects not built: API down"]}

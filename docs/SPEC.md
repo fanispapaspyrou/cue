@@ -77,7 +77,7 @@ In scope:
    deliverables, deadlines (ISO date/time when known, the original wording always, and whether it
    is confirmed, tentative or changed by a later announcement), team and submission rules, grading
    weight, and sources. When sources disagree, the newest one wins and the conflict is listed.
-   Cached by a hash of its inputs.
+   Cached by a hash of its inputs, prompt version and model.
 6. **Verification (no trust in the model).** Every quote must appear (letters and digits only,
    no accents, case-folded) in the cited source, with parts around "..." in order. A quote under
    12 such characters proves nothing and fails. If it is on another page than cited, `page` is
@@ -117,7 +117,7 @@ How it is enforced:
 - Stage 1 splits facts into `task` (what to do) and `handin` (proof it is handed in), plus
   `obligation` and `assessment`. A linked page is dated by its own text and server date; the
   lesson that links to it is context, never year evidence.
-- Stage 2 (Opus) gets the full text of every relevant source up to 30K characters (longer ones:
+- Stage 2 gets the full text of every relevant source up to 30K characters (longer ones:
   the pages with facts or hand-in words), and also any source stage 1 called irrelevant whose
   text has hand-in words (παραδοτέο, υποβολή, προθεσμία, εργασία εξαμήνου, ...). It returns each
   project with `handin`, `obligation` (required / optional / unclear) and `obligation_basis`, and
@@ -175,7 +175,11 @@ become `link:<url>` sources. Redirects are followed by hand (up to 5) and every 
 same host check; a bad URL or header on one link is counted as failed, never fails the course.
 
 **Side effects.** Change detection skips a diff when `prompt_version` differs (a rule change is not a
-course change, so v1 -> v2 does not report dropped exams as "project removed"). The `--max-cost`
+course change, so v1 -> v2 does not report dropped exams as "project removed"), and also when the
+stage 2 model (`models.assemble`) differs: a new model rewords every deliverable and rule, and the
+first Haiku run on version 2 logged 22 false "added/removed" events that way. Trade-off: a real
+project change in the very run that switches rules or model is logged only as its raw
+announcement or file event. The `--max-cost`
 estimate for stage 2 is sized from the real prompt (cached notes plus unscreened sources with
 hand-in words, stage 2 model price, ~30K output tokens since version 3) instead of a flat $0.15.
 

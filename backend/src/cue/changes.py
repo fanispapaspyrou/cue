@@ -1071,6 +1071,11 @@ def _match_items(
     )
 
 
+def _assemble_model(extraction: Mapping[str, Any]) -> str:
+    models = extraction.get("models")
+    return str(models.get("assemble") or "") if isinstance(models, Mapping) else ""
+
+
 def diff_extractions(
     prev: Mapping[str, Any] | None,
     curr: Mapping[str, Any] | None,
@@ -1083,6 +1088,10 @@ def diff_extractions(
     if prev.get("prompt_version") != curr.get("prompt_version"):
         # New extraction rules, not new course content: a v1 -> v2 switch would otherwise
         # report every dropped exam or practice sheet as "project removed".
+        return []
+    if _assemble_model(prev) != _assemble_model(curr):
+        # Same reason for a new stage 2 model: it rewords every deliverable and rule, which
+        # would show up as dozens of "added"/"removed" lines though nothing changed on Moodle.
         return []
     when = _now_iso(detected)
     prev_projs: list[dict[str, Any]] = list(prev.get("projects") or [])
