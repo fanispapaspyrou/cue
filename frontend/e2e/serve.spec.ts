@@ -52,7 +52,8 @@ test('Copy for AI copies the pack cue serve builds from the course files', async
   await page.getByRole('button', { name: 'Copy for AI' }).click()
   await expect(page.getByText('Copied. Paste it into your chatbot.')).toBeVisible()
   const [pack] = await copied(page)
-  expect(pack).toContain('Read these official course sources')
+  expect(pack).toContain('Read the official course text pasted below')
+  expect(pack).toContain('Moodle links (edu.dmst.aueb.gr) require a student login')
   // The brief itself, word for word, with its Moodle link: not a retelling.
   expect(pack).toContain('Η υποβολή γίνεται ηλεκτρονικά στο eduportal από ένα μόνο μέλος.')
   expect(pack).toContain('https://moodle.example/pluginfile.php/1/mod_resource/content/1/brief.md')
@@ -63,14 +64,18 @@ test('"Not a project" hides through cue serve, for good, until shown again', asy
   // Both browsers run at once against one data folder: each hides its own project.
   const [id, title] = info.project.name === 'desktop' ? ['mkt-plan', 'Σχέδιο μάρκετινγκ για νέο προϊόν'] : ['stat-2', 'Δεύτερη σειρά ασκήσεων']
   await page.goto(`/projects/${id}`)
+  const hid = page.waitForResponse((r) => r.url().endsWith(`/api/projects/${id}/hide`) && r.request().method() === 'POST' && r.ok())
   await page.getByRole('button', { name: 'Not a project' }).click()
   await expect(page).toHaveURL(/\/projects$/)
   const row = page.getByRole('link', { name: title, exact: true })
   await expect(row).toHaveCount(0)
+  // Wait for this test's POST to finish before reloading (another worker may already have hidden its own project).
+  await hid
   await page.reload()
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  const hidden = page.getByText(/^Hidden by you \(\d\)$/)
+  await expect(hidden).toBeVisible()
   await expect(row).toHaveCount(0)
-  await page.getByText(/^Hidden by you \(\d\)$/).click()
+  await hidden.click()
   const entry = page.getByRole('listitem').filter({ hasText: title })
   await entry.getByRole('button', { name: 'Show again' }).click()
   await expect(row).toBeVisible()
