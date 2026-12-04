@@ -54,15 +54,15 @@ test('the download button opens the install window, and explains itself where th
 
 test.describe('the first visit', () => {
   test.use({ storageState: { cookies: [], origins: [] }, locale: 'el-GR' })
-  test('offers the app or sign-in on every viewport without showing course data', async ({ page }) => {
+  test('offers the app or the browser on every viewport without showing course data', async ({ page }) => {
     for (const [width, height] of [[320, 480], [390, 640], [740, 340], [1280, 640]] as const) {
       await page.setViewportSize({ width, height })
       await page.goto('/')
       await expect(page.getByRole('button', { name: 'Κατέβασε την εφαρμογή' })).toBeInViewport({ ratio: 1 })
-      await expect(page.getByRole('button', { name: 'Σύνδεση' })).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole('button', { name: 'Συνέχισε στον browser' })).toBeInViewport({ ratio: 1 })
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
     }
-    await page.getByRole('button', { name: 'Σύνδεση' }).click()
+    await page.getByRole('button', { name: 'Συνέχισε στον browser' }).click()
     await expect(page).toHaveURL('/login')
     await expect(page.getByLabel('Το email του πανεπιστημίου')).toBeVisible()
   })
