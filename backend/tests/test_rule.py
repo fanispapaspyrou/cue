@@ -252,3 +252,66 @@ def test_long_source_keeps_hand_in_pages_before_other_fact_pages() -> None:
     assert "[page 60]" in text
     assert text.count("[page ") == EXCERPT_PAGES
     assert text.index("[page 1]") < text.index("[page 60]")  # still in page order
+
+
+def _handin_source(
+    sid: str,
+    text: str,
+    *,
+    relevant: bool = True,
+    quote: str = "Στείλτε μου τα αποτελέσματα στο seed@dmst.aueb.gr",
+) -> SourceResult:
+    from cue.extract import Fact
+
+    src = Source(id=sid, kind="link", title="IntroCS-001.txt", pages=[Page(1, f"{text} {quote}")])
+    src.date, src.year = NOW, "current"
+    fact = Fact(
+        kind="handin", text="Αποστολή αποτελεσμάτων με email", when=None, page=1, quote=quote
+    )
+    notes = SourceNotes(
+        relevant=relevant, doc_type="other", academic_year=YEAR, year_evidence=None, facts=[fact]
+    )
+    return SourceResult(src, "screened", notes, current=YEAR)
+
+
+def test_missed_handins_flags_hand_in_words_no_project_uses() -> None:
+    from cue.extract import missed_handins, possible_handin_id
+
+    sid = "link:https://prometheus.dmst.aueb.gr/IntroCS-001.txt"
+    results = [_result("file:brief.pdf"), _handin_source(sid, "Άσκηση 01: εντολή date.")]
+    kept, rejected = gate([_project("Semester project")], results)
+    flagged = missed_handins(kept, rejected, results)
+    assert [f["sources"][0]["source_id"] for f in flagged] == [sid]
+    assert flagged[0]["sources"][0]["verified"] is True
+    # The id depends on the source alone, so a hide survives a new stage 1 run.
+    assert flagged[0]["id"] == possible_handin_id(sid)
+    reworded = [_result("file:brief.pdf"), _handin_source(sid, "Άλλη διατύπωση.")]
+    assert missed_handins(kept, rejected, reworded)[0]["id"] == flagged[0]["id"]
+
+    # Cited by a kept project, even through an unverified quote: no question.
+    loose = _project("Semester project")
+    loose["rules"] = [{"text": "r", "sources": [{**_ref(sid), "verified": False}]}]
+    assert missed_handins([loose], [], results) == []
+    # Words that name a kept project are about that project: no question.
+    named = [_handin_source(sid, "Ανακοίνωση.", quote="Το Semester project υποβάλλεται στο eclass")]
+    assert missed_handins([_project("Semester project")], [], named) == []
+
+    # A project citing it, or a settled rejection (old / exam / not yet), means no question.
+    assert missed_handins([_project("Άσκηση 01", sid=sid)], [], results) == []
+    for reason in ("old", "practice"):
+        settled = [{"title": "x", "reason": reason, "sources": [_ref(sid)]}]
+        assert missed_handins(kept, settled, results) == []
+    # "no_handin" contradicts stage 1, so it is still flagged.
+    contra = [{"title": "x", "reason": "no_handin", "sources": [_ref(sid)]}]
+    assert len(missed_handins(kept, contra, results)) == 1
+    # Irrelevant sources are not flagged.
+    assert missed_handins(kept, [], [_handin_source(sid, "t", relevant=False)]) == []
+
+
+def test_stage_2_runs_on_haiku_without_the_opus_fallback_beta() -> None:
+    from cue.extract import ASSEMBLE_MODEL, FALLBACK_MODELS, STAGE2_OUTPUT_TOKENS, price
+
+    assert ASSEMBLE_MODEL == "claude-haiku-5-5"
+    assert ASSEMBLE_MODEL not in FALLBACK_MODELS  # Haiku has no server-side refusal fallback
+    assert price(ASSEMBLE_MODEL, 50_000, STAGE2_OUTPUT_TOKENS) < 0.05
+    assert price("claude-unknown", 1_000_000, 0) >= 4.0  # unknown model: the dearest price

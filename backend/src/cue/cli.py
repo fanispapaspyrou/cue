@@ -204,6 +204,9 @@ def print_extraction(ext: CourseExtraction) -> None:
         print(f"  quotes: {ext.quotes_checked} checked, {ext.quotes_failed} unverified")
     for q in ext.open_questions:
         print(f"  ? {q}")
+    for ph in ext.possible_handins:
+        refs = "; ".join(_ref(r) for r in ph.get("sources", [])[:1])
+        print(f"  ? possible hand-in [{ph['id']}]: {ph['text']}  <- {refs}")
     for e in ext.errors:
         print(f"  error: {e}")
 
@@ -541,15 +544,16 @@ def cmd_hide(args: argparse.Namespace) -> int:
 
     data_dir = _resolve_data_dir(args.data_dir, args.env_file)
     if args.project and not args.undo:
-        known = {
-            str(p.get("id"))
-            for d in course_dirs(data_dir)
-            for p in _safe_read(d).get("projects") or []
-        }
+        known: set[str] = set()
+        for d in course_dirs(data_dir):
+            current = _safe_read(d)
+            known |= {str(p.get("id")) for p in current.get("projects") or []}
+            known |= {str(p.get("id")) for p in current.get("possible_handins") or []}
         for pid in args.project:
             if pid.strip() and pid.strip() not in known:
                 print(
-                    f"warning: no current project has id {pid!r} (hidden anyway)", file=sys.stderr
+                    f"warning: no current project or question has id {pid!r} (hidden anyway)",
+                    file=sys.stderr,
                 )
     ids = (
         set_hidden(data_dir, args.project, hide=not args.undo)

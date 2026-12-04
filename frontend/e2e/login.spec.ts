@@ -12,8 +12,14 @@ test('signed-out visitors see only the landing page and never course data', asyn
 
   await page.goto('/')
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Everything you have to do')
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue in browser' })).toBeVisible()
   await expect(page.getByText('Βάση δεδομένων για ένα μικρό κατάστημα')).toHaveCount(0)
+  expect(apiHits).toEqual([])
+
+  // Continuing in the browser still goes through sign-in.
+  await page.getByRole('button', { name: 'Continue in browser' }).click()
+  await expect(page).toHaveURL('/login')
+  await expect(page.getByLabel('Your university email')).toBeVisible()
   expect(apiHits).toEqual([])
 
   // Deep links to course pages redirect to /login and never show course data.
@@ -75,7 +81,7 @@ test('magic link signs in, sends Bearer token on every /api call, and sign out r
   await expect(page.getByText('p3000000@aueb.gr')).toBeVisible()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page).toHaveURL('/')
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue in browser' })).toBeVisible()
   await expect(page.getByText('Βάση δεδομένων για ένα μικρό κατάστημα')).toHaveCount(0)
 })
 
@@ -115,7 +121,7 @@ test('deleting your account asks first, calls DELETE /api/me, and leaves nothing
   await page.getByRole('button', { name: 'Delete for good' }).click()
 
   await expect(page).toHaveURL('/')
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue in browser' })).toBeVisible()
   expect(deleteCalls).toBe(1)
   expect(deleteAuth).toBe(`Bearer ${TEST_ACCESS_TOKEN}`)
   const left = await page.evaluate(

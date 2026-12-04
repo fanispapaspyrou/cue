@@ -25,14 +25,18 @@ from cue.fetch import read_json, skipped_courses, unique_stamp, utc_stamp, write
 from cue.sources import ATHENS, CourseSources, Source, academic_year, collect
 
 SCREEN_MODEL = "claude-haiku-5-5"
-ASSEMBLE_MODEL = "claude-haiku-5-5"  # Haiku-only since 2026-12-04: same eval score as Opus
-PROMPT_VERSION = 2  # 2: hand-in rule, rejected list, obligation
+# Stage 2 on Haiku (decided 2026-12-04): about 28x cheaper than Opus and, with the rules below,
+# the same projects, titles and deadlines on the five DMST courses; it misses more small rules.
+ASSEMBLE_MODEL = "claude-haiku-5-5"
+FALLBACK_MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5"})  # server-side fallback
+PROMPT_VERSION = 3  # 2: hand-in rule, rejected list, obligation. 3: Haiku, keep specific rules
 # USD per million tokens (input, output). Haiku 5.5 costs more above 100K input tokens.
 PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-haiku-5-5>100k": (0.50, 2.50),
+    "claude-opus-5-5": (4.00, 20.00),
 }
-STAGE2_OUTPUT_TOKENS = 20_000  # typical Haiku answer with projects and a rejected list
+STAGE2_OUTPUT_TOKENS = 30_000  # Haiku at high effort: 13K-36K with its thinking (measured)
 CHARS_PER_TOKEN = 3.0  # rough, for --dry-run estimates only (Greek tokenises densely)
 FULL_TEXT_LIMIT = 30_000  # stage 2 gets the whole text of sources up to this many characters
 
@@ -168,8 +172,8 @@ class Usage:
 
 def price(model: str, input_tokens: int, output_tokens: int) -> float:
     key = f"{model}>100k" if input_tokens > 100_000 and f"{model}>100k" in PRICES else model
-    # Unknown model: assume the dearest known price, so estimates never come out too low.
-    inp, out = PRICES.get(key, max(PRICES.values()))
+    dearest = max(PRICES.values(), key=lambda io: io[1])
+    inp, out = PRICES.get(key, dearest)  # unknown model: assume the dearest
     return (input_tokens * inp + output_tokens * out) / 1_000_000
 
 
@@ -200,13 +204,18 @@ class AnthropicLLM:
             "effort": effort,
             "format": {"type": "json_schema", "schema": a.transform_schema(schema)},
         }
+        extra: dict[str, Any] = {}
+        if model in FALLBACK_MODELS:
+            # On a safety decline the API re-runs the request on a fallback model.
+            extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         try:
             with self.client.beta.messages.stream(
                 model=model,
-                max_tokens=64_000,  # stage 2 answers on Haiku run ~20K tokens
+                max_tokens=64_000,  # Haiku's thinking can pass 32K on a large course
                 system=system,
                 messages=[{"role": "user", "content": user}],
                 output_config=config,
+                **extra,
             ) as stream:
                 msg = stream.get_final_message()
         except a.AuthenticationError as exc:
@@ -348,6 +357,11 @@ For each project:
   certain, else null; `due_text` is the original wording. `status`: confirmed (stated plainly),
   tentative (approximate or "to be announced"), changed (a later announcement moved it; give
   the newest date and list both sources), unknown.
+- Keep the specific rules a student could lose marks over, with their exact wording: file name
+  patterns, format and length, where and how to submit (and where not to), forbidden topics,
+  citation and plagiarism rules. One item per rule: never split a rule or a list (topics,
+  chapters, sub-questions) into several items, and keep items short. The list should be about as
+  long as the brief's own list of requirements, not longer.
 - Every item, deadline and rejection cites at least one source: `source_id` exactly as given,
   `page`, and `quote` copied exactly from that source's facts or text (5 to 25 words). No
   citation, no item.
@@ -529,6 +543,7 @@ class CourseExtraction:
     projects: list[dict[str, Any]] = field(default_factory=list)
     rejected: list[dict[str, Any]] = field(default_factory=list)  # left out, with the reason
     open_questions: list[str] = field(default_factory=list)
+    possible_handins: list[dict[str, Any]] = field(default_factory=list)  # see missed_handins
     usage: Usage = field(default_factory=Usage)
     assemble_cached: bool = False
     quotes_checked: int = 0
@@ -536,7 +551,7 @@ class CourseExtraction:
     errors: list[str] = field(default_factory=list)
     estimate_tokens: int = 0
     estimates: list[tuple[Source, int]] = field(default_factory=list)  # dry run, per source
-    needs_assemble: bool = False  # dry run: will the stage-2 project list be (re)built?
+    needs_assemble: bool = False  # dry run: will the project list be (re)built?
     assemble_tokens: int = 0  # dry run: estimated stage 2 input tokens
     screen_count: int = 0  # sources sent (or to be sent) to stage 1
 
@@ -704,6 +719,62 @@ def gate(
             p = {**p, "obligation": "unclear"}  # no verified words for it: do not claim it
         kept.append(p)
     return kept, rejected
+
+
+# A rejection for these reasons is a judgement the model made about the hand-in words themselves.
+_SETTLED = frozenset({"old", "assessment", "not_yet", "practice"})
+
+
+def _all_cited_ids(obj: Any) -> set[str]:
+    """Source ids of every citation in a dumped tree, verified or not."""
+    if isinstance(obj, dict):
+        out: set[str] = set()
+        for k, v in obj.items():
+            if k == "sources" and isinstance(v, list):
+                out |= {str(r.get("source_id")) for r in v if isinstance(r, dict)}
+            else:
+                out |= _all_cited_ids(v)
+        return out
+    if isinstance(obj, list):
+        return set().union(*(_all_cited_ids(v) for v in obj)) if obj else set()
+    return set()
+
+
+def possible_handin_id(source_id: str) -> str:
+    """Stable per source (one question per source), so `cue hide` survives a new stage 1 run."""
+    return hashlib.sha256(f"possible|{source_id}".encode()).hexdigest()[:12]
+
+
+def missed_handins(
+    projects: list[dict[str, Any]], rejected: list[dict[str, Any]], results: list[SourceResult]
+) -> list[dict[str, Any]]:
+    """Hand-in words stage 1 found in a current source that no project cites and no rejection
+    explains (old, an exam, practice, nothing to do yet). Stage 2 sometimes reads past them:
+    show them as a question,
+    never as a project. Free: no API call."""
+    cited = _all_cited_ids(projects)  # an unverified quote still shows the project uses it
+    titles = [t for t in (normalise(str(p.get("title") or "")) for p in projects) if len(t) >= 8]
+    settled = _cited_ids([r for r in rejected if r.get("reason") in _SETTLED])
+    out: list[dict[str, Any]] = []
+    for r in results:
+        sid = r.source.id
+        if not r.notes or not r.notes.relevant or source_year(r) != "current":
+            continue
+        if sid in cited or sid in settled:
+            continue
+        by_id = {sid: r.source}
+        for f in r.notes.facts:
+            if f.kind != "handin":
+                continue
+            ref = verify_ref({"source_id": sid, "page": f.page, "quote": f.quote}, by_id)
+            if not ref["verified"]:
+                continue
+            words = normalise(f"{f.text} {f.quote}")
+            if any(t in words for t in titles):
+                continue  # about a project already listed
+            out.append({"id": possible_handin_id(sid), "text": f.text, "sources": [ref]})
+            break  # one question per source is enough
+    return out
 
 
 def load_cached[M: BaseModel](path: Path, model: type[M]) -> M | None:
@@ -1047,6 +1118,7 @@ def extract_course(
         model_rejected, _, _ = verify_tree([r.model_dump() for r in result.rejected], by_id)
         ext.rejected = [{**r, "by": "model"} for r in model_rejected] + gated
         ext.open_questions = result.open_questions
+        ext.possible_handins = missed_handins(ext.projects, ext.rejected, ext.results)
     write_extraction(cdir, ext, now)
     return ext
 
@@ -1105,6 +1177,7 @@ def write_extraction(cdir: Path, ext: CourseExtraction, now: datetime) -> None:
         "projects": ext.projects,
         "rejected": ext.rejected,
         "open_questions": ext.open_questions,
+        "possible_handins": ext.possible_handins,
         "quotes": {"checked": ext.quotes_checked, "unverified": ext.quotes_failed},
         "errors": ext.errors,  # non-empty: projects are missing or incomplete
         "sources": sources,

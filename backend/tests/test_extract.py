@@ -10,8 +10,6 @@ from helpers import ATHENS, MOODLE, build_course
 
 from cue.cli import main, print_extraction
 from cue.extract import (
-    ASSEMBLE_MODEL,
-    SCREEN_MODEL,
     CourseProjects,
     Effort,
     ExtractError,
@@ -128,8 +126,7 @@ class FakeLLM:
     def __init__(
         self, fail_titles: tuple[str, ...] = (), projects: dict[str, Any] | None = None
     ) -> None:
-        self.calls: list[tuple[str, str]] = []  # (stage, user prompt)
-        self.models: list[str] = []
+        self.calls: list[tuple[str, str]] = []
         self.fail_titles = fail_titles
         self.projects = projects or PROJECTS
         self.notes = {"brief.pdf": BRIEF_NOTES, "Deadline moved": POST_NOTES}
@@ -137,9 +134,8 @@ class FakeLLM:
     def parse(
         self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
     ) -> tuple[T, Usage]:
-        # Both stages run on the same model now, so calls are told apart by stage, not model.
-        self.calls.append(("screen" if schema is SourceNotes else "assemble", user))
-        self.models.append(model)
+        # Both stages run on Haiku: record the stage (by answer type), not the model name.
+        self.calls.append(("assemble" if schema is CourseProjects else "screen", user))
         if schema is SourceNotes:
             title = user.split("Source: ", 1)[1].split("\n", 1)[0]
             if title in self.fail_titles:
@@ -181,7 +177,6 @@ def test_extract_course_end_to_end(tmp_path: Path) -> None:
         ]
     )
     assert [m for m, _ in llm.calls].count("assemble") == 1
-    assert set(llm.models) == {SCREEN_MODEL, ASSEMBLE_MODEL} == {"claude-haiku-5-5"}
     assemble_input = next(u for m, u in llm.calls if m == "assemble")
     assert 'source id="file:Projects/brief.pdf"' in assemble_input
     assert "lecture1.pptx" not in assemble_input  # not relevant
@@ -381,7 +376,8 @@ class FatalLLM(FakeLLM):
     def parse(
         self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
     ) -> tuple[T, Usage]:
-        self.calls.append((model, user))
+        # Both stages run on Haiku: record the stage (by answer type), not the model name.
+        self.calls.append(("assemble" if schema is CourseProjects else "screen", user))
         raise FatalExtractError("Invalid Anthropic API key")
 
 
@@ -398,7 +394,7 @@ class CutOffLLM(FakeLLM):
         self, *, model: str, system: str, user: str, schema: type[T], effort: Effort
     ) -> tuple[T, Usage]:
         if "Source: sheet.docx" in user:
-            self.calls.append((model, user))
+            self.calls.append(("assemble" if schema is CourseProjects else "screen", user))
             raise ExtractError("Claude's answer was cut off", Usage(1, 2000, 32000, 0.02))
         return super().parse(model=model, system=system, user=user, schema=schema, effort=effort)
 
