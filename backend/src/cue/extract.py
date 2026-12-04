@@ -29,14 +29,23 @@ SCREEN_MODEL = "claude-haiku-5-5"
 # the same projects, titles and deadlines on the five DMST courses; it misses more small rules.
 ASSEMBLE_MODEL = "claude-haiku-5-5"
 FALLBACK_MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5"})  # server-side fallback
-PROMPT_VERSION = 3  # 2: hand-in rule, rejected list, obligation. 3: Haiku, keep specific rules
+# Stage 1 (screen) and stage 2 (assemble) are versioned apart: a new stage 2 prompt must not
+# throw away every cached stage 1 note. Bump SCREEN_PROMPT_VERSION only when SCREEN_SYSTEM changes.
+SCREEN_PROMPT_VERSION = 3
+# Stage 2, also written to extraction.json (changes.py skips diffs across versions).
+# 2: hand-in rule, rejected list, obligation. 3: Haiku, keep specific rules.
+# 4: classifier and index only (title, mode, obligation, verbatim deadlines, proof, sources);
+#    the student's own chatbot reads the full sources through "Copy for AI" (cue.pack).
+PROMPT_VERSION = 4
 # USD per million tokens (input, output). Haiku 5.5 costs more above 100K input tokens.
 PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-haiku-5-5>100k": (0.50, 2.50),
     "claude-opus-5-5": (4.00, 20.00),
 }
-STAGE2_OUTPUT_TOKENS = 30_000  # Haiku at high effort: 13K-36K with its thinking (measured)
+# Version 4 (classifier only), Haiku at high effort: ~12K output per course with its thinking
+# (measured 2026-12-04 on the five DMST courses); the JSON itself is under 2K.
+STAGE2_OUTPUT_TOKENS = 15_000
 CHARS_PER_TOKEN = 3.0  # rough, for --dry-run estimates only (Greek tokenises densely)
 FULL_TEXT_LIMIT = 30_000  # stage 2 gets the whole text of sources up to this many characters
 
@@ -122,19 +131,29 @@ ProjectKind = Literal[
 Obligation = Literal["required", "optional", "unclear"]
 
 
+WorkMode = Literal["group", "individual", "either", "unclear"]
+SourceRole = Literal["brief", "supporting"]
+
+
+class ProjectSourceRef(BaseModel):
+    source_id: str
+    role: SourceRole  # brief: the work's own instructions; supporting: a syllabus or lecture
+
+
 class Project(BaseModel):
+    """Prompt version 4: classify and index, never retell. `kind` keeps its old values so
+    match_projects() pairs the same work across versions; `work_mode` says group or alone."""
+
     title: str
     kind: ProjectKind
-    summary: str
-    handin: list[Item]  # why this counts: where a source says students hand it in
+    work_mode: WorkMode
+    work_mode_basis: list[Item]  # the words saying group or individual (empty when unclear)
     obligation: Obligation
     obligation_basis: list[Item]  # the words that make it required or optional
-    instructions: list[Item]
-    deliverables: list[Item]
+    handin: list[Item]  # why this counts: where a source says students hand it in
+    task_proof: list[Item]  # one quote showing there is concrete work to do now (rule 2)
     deadlines: list[Deadline]
-    rules: list[Item]
-    grading: list[Item]
-    conflicts: list[str]
+    project_sources: list[ProjectSourceRef]
 
 
 RejectReason = Literal["no_handin", "not_yet", "assessment", "old", "practice", "other"]
@@ -150,7 +169,6 @@ class Rejected(BaseModel):
 class CourseProjects(BaseModel):
     projects: list[Project]
     rejected: list[Rejected]
-    open_questions: list[str]
 
 
 # ---------- the model client ----------
@@ -330,9 +348,9 @@ THE RULE. A piece of work goes in `projects` only when ALL of these hold:
    or present it for credit. Quote those words in `handin`. Exercise wording alone ("λύστε",
    "δημιουργήστε", "γράψτε τη συνάρτηση") is not proof: teachers post practice sheets and lab
    exercises that nobody hands in.
-2. Something to do now: the sources describe the work itself (topic, tasks or what to deliver),
-   enough to fill `instructions` or `deliverables`. "There will be homework / a project later"
-   with nothing to do yet is not a project.
+2. Something to do now: the sources describe the work itself (topic, tasks or what to deliver).
+   Quote one such line in `task_proof`. "There will be homework / a project later" with nothing
+   to do yet is not a project.
 3. This year: the hand-in proof itself comes from a current source. An exercise or video page
    from an earlier year that a current lesson links to again is `old` unless a current source
    repeats that it must be handed in. A reused brief counts when a current source (announcement,
@@ -346,29 +364,35 @@ source says it is handed in), `not_yet` (mentioned but nothing to do yet), `asse
 `detail` in one plain sentence and cite the sources. Check every exercise sheet, assignment-like
 file and grading line you see: each one ends in `projects` or in `rejected`.
 
-For each project:
+You CLASSIFY and INDEX; you do not retell. Students paste the full sources into their own
+chatbot, so never summarise instructions, deliverables, rules or grading. For each project:
+- `title`: the name the course uses (Greek when the sources are Greek).
+- `work_mode`: `group` or `individual` only when a source says so (team size, "ομαδική",
+  "ατομική"), `either` when students may choose, else `unclear`. Quote the words in
+  `work_mode_basis` (empty when unclear).
 - `obligation`: `required` when a source says it is compulsory or needed to pass, `optional` when a
   source says optional, bonus or extra credit, else `unclear`. Quote the words in
-  `obligation_basis` (empty when unclear). Never infer it from the grade weight alone.
-- Fill `instructions`, `deliverables` (what exactly is handed in: file, format, length),
-  `rules` (team and submission rules) and `grading` with short items in Greek when the sources
-  are Greek.
-- `deadlines`: `due` as ISO 8601 (YYYY-MM-DD or YYYY-MM-DDTHH:MM, Athens time) when the date is
-  certain, else null; `due_text` is the original wording. `status`: confirmed (stated plainly),
-  tentative (approximate or "to be announced"), changed (a later announcement moved it; give
-  the newest date and list both sources), unknown.
-- Keep the specific rules a student could lose marks over, with their exact wording: file name
-  patterns, format and length, where and how to submit (and where not to), forbidden topics,
-  citation and plagiarism rules. One item per rule: never split a rule or a list (topics,
-  chapters, sub-questions) into several items, and keep items short. The list should be about as
-  long as the brief's own list of requirements, not longer.
+  `obligation_basis` (empty when unclear). Never infer it from the grade weight alone. The hand-in
+  words and the obligation words often come from different sources: keep each in its own field.
+- `handin`: one or two items quoting where a source says students hand it in.
+- `task_proof`: exactly one item quoting a line that shows concrete work to do now.
+- `deadlines`: one per milestone (team sign-up, proposal, final hand-in, presentation, a resit
+  hand-in). `what` names the milestone. `due_text` is the teacher's EXACT wording, copied
+  character for character ("21.10.2026 @ 23:59", "Παράδοση την ημέρα της εξέτασης"). `due` is
+  ISO 8601 (YYYY-MM-DD or YYYY-MM-DDTHH:MM, Athens time) only when the source gives a full
+  calendar date, else null: never invent or complete a date. `status`: confirmed (stated
+  plainly), tentative (approximate or "to be announced"), changed (a later announcement moved
+  it; give the newest date and cite both sources), unknown.
+- `project_sources`: every source id above that belongs to this project. `role` is `brief` for
+  the work's own instructions (its brief, guide, assignment page, or an announcement about it)
+  and `supporting` for a syllabus, course page or lecture that only mentions it.
 - Every item, deadline and rejection cites at least one source: `source_id` exactly as given,
-  `page`, and `quote` copied exactly from that source's facts or text (5 to 25 words). No
-  citation, no item.
+  `page`, and `quote` copied exactly from that source's facts or text. A quote is the 5 to 25
+  word phrase around the point, never a lone word or table cell ("Υποχρεωτική" alone is too
+  short to check). No citation, no item.
 - One project per piece of work handed in. Parts handed in together are one project; separate
   hand-ins with their own deadlines (Εργασία 1, Εργασία 2) are separate projects.
-- When sources disagree, the newest wins; describe the disagreement in `conflicts`.
-- Put anything a student should ask the teacher about in `open_questions`.
+- When sources disagree on a date, the newest source wins.
 Return an empty `projects` list if nothing passes the rule.
 """
 
@@ -399,7 +423,7 @@ def _key(*parts: Any) -> str:
 
 
 def screen_key(year: str, cs: CourseSources, src: Source) -> str:
-    return _key("screen", PROMPT_VERSION, SCREEN_MODEL, year, screen_prompt(cs, src))
+    return _key("screen", SCREEN_PROMPT_VERSION, SCREEN_MODEL, year, screen_prompt(cs, src))
 
 
 # ---------- quote verification ----------
@@ -448,10 +472,21 @@ def find_quote(src: Source, page: int, quote: str) -> int | None:
     return None
 
 
+def nfc_id(source_id: Any) -> str:
+    """Source ids compared in one Unicode form: file names mix NFD and NFC Greek accents."""
+    return unicodedata.normalize("NFC", str(source_id or ""))
+
+
+def lookup(by_id: Mapping[str, Source], source_id: Any) -> Source | None:
+    return by_id.get(str(source_id or "")) or by_id.get(nfc_id(source_id))
+
+
 def verify_ref(ref: dict[str, Any], by_id: dict[str, Source]) -> dict[str, Any]:
-    src = by_id.get(ref.get("source_id", ""))
+    src = lookup(by_id, ref.get("source_id"))
     found = find_quote(src, int(ref.get("page") or 1), ref.get("quote", "")) if src else None
     out = dict(ref)
+    if src:
+        out["source_id"] = src.id
     out["verified"] = found is not None
     if found is not None and found != out.get("page"):
         out["cited_page"] = out.get("page")  # keep what Claude said; `page` is where it is
@@ -690,7 +725,7 @@ def gate(
     def reject(p: dict[str, Any], reason: str, detail: str) -> None:
         refs = [ref for item in p.get("handin") or [] for ref in item.get("sources") or []]
         if not refs:
-            refs = [r for item in p.get("instructions") or [] for r in item.get("sources") or []]
+            refs = [r for item in p.get("task_proof") or [] for r in item.get("sources") or []]
         rejected.append(
             {
                 "title": p.get("title", ""),
@@ -705,8 +740,8 @@ def gate(
         if not _verified(p.get("handin")):
             reject(p, "no_handin", "No verified quote says this is handed in.")
             continue
-        if not (_verified(p.get("instructions")) or _verified(p.get("deliverables"))):
-            reject(p, "not_yet", "Nothing to do yet: no instructions or deliverables.")
+        if not _verified(p.get("task_proof")):
+            reject(p, "not_yet", "Nothing to do yet: no verified quote shows concrete work.")
             continue
         if not any(years.get(sid) == "current" for sid in _cited_ids(p.get("handin"))):
             # The order to hand something in must itself be this year's: an old exercise
@@ -717,8 +752,80 @@ def gate(
             p.get("obligation_basis")
         ):
             p = {**p, "obligation": "unclear"}  # no verified words for it: do not claim it
+        if p.get("work_mode") in ("group", "individual", "either") and not _verified(
+            p.get("work_mode_basis")
+        ):
+            p = {**p, "work_mode": "unclear"}  # same for group or individual
         kept.append(p)
     return kept, rejected
+
+
+BRIEF_DOC_TYPES = frozenset({"project_brief", "assignment"})
+# Stage 1 said what these are: never the work's own brief, whatever stage 2 calls them. A pack
+# includes a brief in full, and a 59-page lecture deck would crowd out the real instructions.
+NEVER_BRIEF = frozenset({"lecture", "course_info", "exam_info"})
+PROOF_FIELDS = ("handin", "obligation_basis", "work_mode_basis", "task_proof", "deadlines")
+
+
+def index_sources(
+    project: dict[str, Any], by_id: Mapping[str, Source], doc_types: Mapping[str, str | None]
+) -> dict[str, Any]:
+    """The project's own source list, made safe to link to: ids normalised and checked against
+    the real sources (an invented id is dropped), one entry per source (brief wins), plus every
+    source a verified quote cites, and the title, link and date of each from the source itself."""
+    roles: dict[str, str] = {}
+    demoted: list[str] = []  # syllabi stage 2 called a brief
+    for ref in project.get("project_sources") or []:
+        src = lookup(by_id, ref.get("source_id"))
+        if src is None:
+            continue
+        role = "brief" if ref.get("role") == "brief" else "supporting"
+        if role == "brief" and doc_types.get(src.id) in NEVER_BRIEF:
+            role = "supporting"  # a lecture deck or syllabus that mentions the work
+            if doc_types.get(src.id) == "course_info":
+                demoted.append(src.id)
+        roles[src.id] = "brief" if roles.get(src.id) == "brief" else role
+    for sid in _cited_ids([project.get(f) for f in PROOF_FIELDS]):
+        src = lookup(by_id, sid)
+        if src is None or src.id in roles:
+            continue
+        roles[src.id] = "brief" if doc_types.get(src.id) in BRIEF_DOC_TYPES else "supporting"
+    # Only after the cited sources are in: a cited brief means the syllabus is not the only one.
+    if demoted and "brief" not in roles.values():
+        for sid in demoted:  # the syllabus is the only description of the work: it is the brief
+            roles[sid] = "brief"
+    order = {"brief": 0, "supporting": 1}
+    listed = []
+    for sid, role in sorted(roles.items(), key=lambda kv: (order[kv[1]], kv[0])):
+        src = by_id[sid]
+        listed.append(
+            {
+                "source_id": sid,
+                "role": role,
+                "title": src.title,
+                "url": src.url,
+                "kind": src.kind,
+                "date": src.date,
+            }
+        )
+    return {**project, "project_sources": listed}
+
+
+def check_due_text(project: dict[str, Any], by_id: Mapping[str, Source]) -> dict[str, Any]:
+    """`due_text_verified`: the teacher's wording really is in a source the deadline cites, so
+    the UI may show it in quotes. Otherwise it is only the model's wording of the date."""
+    deadlines = []
+    for d in project.get("deadlines") or []:
+        want = normalise(str(d.get("due_text") or ""))
+        ok = False
+        if len(want) >= 4:
+            for ref in d.get("sources") or []:
+                src = lookup(by_id, ref.get("source_id"))
+                if src and any(want in normalise(p.text) for p in src.pages):
+                    ok = True
+                    break
+        deadlines.append({**d, "due_text_verified": ok})
+    return {**project, "deadlines": deadlines}
 
 
 # A rejection for these reasons is a judgement the model made about the hand-in words themselves.
@@ -753,6 +860,12 @@ def missed_handins(
     show them as a question,
     never as a project. Free: no API call."""
     cited = _all_cited_ids(projects)  # an unverified quote still shows the project uses it
+    cited |= {
+        str(ref.get("source_id"))
+        for p in projects
+        for ref in p.get("project_sources") or []
+        if isinstance(ref, dict)
+    }
     titles = [t for t in (normalise(str(p.get("title") or "")) for p in projects) if len(t) >= 8]
     settled = _cited_ids([r for r in rejected if r.get("reason") in _SETTLED])
     out: list[dict[str, Any]] = []
@@ -886,7 +999,19 @@ def previous_project_titles(cdir: Path) -> list[str]:
 # ---------- stable project ids ----------
 
 RENAME_SCORE = 0.5  # title-word overlap + half the cited-source overlap: above this, same work
-PROJECT_FIELDS = ("deadlines", "deliverables", "instructions", "rules", "grading")
+# Every field whose citations say which sources a project is about. Version 4 fields first; the
+# legacy ones (version 3 and before) let an old extraction still pair with a new one.
+PROJECT_FIELDS = (
+    "handin",
+    "obligation_basis",
+    "work_mode_basis",
+    "task_proof",
+    "deadlines",
+    "deliverables",
+    "instructions",
+    "rules",
+    "grading",
+)
 
 
 def project_id(course_id: int, title: str) -> str:
@@ -913,12 +1038,17 @@ def _overlap(a: set[str], b: set[str]) -> float:
 
 
 def _cited(project: Mapping[str, Any]) -> set[str]:
-    return {
-        str(ref.get("source_id"))
+    cited = {
+        nfc_id(ref.get("source_id"))
         for field in PROJECT_FIELDS
         for item in project.get(field) or []
         for ref in item.get("sources") or []
         if ref.get("source_id")
+    }
+    return cited | {
+        nfc_id(ref.get("source_id"))
+        for ref in project.get("project_sources") or []
+        if isinstance(ref, Mapping) and ref.get("source_id")
     }
 
 
@@ -1114,10 +1244,11 @@ def extract_course(
         tree, ext.quotes_checked, ext.quotes_failed = verify_tree(
             [p.model_dump() for p in result.projects], by_id
         )
-        ext.projects, gated = gate(tree, ext.results)
+        kept, gated = gate(tree, ext.results)
+        doc_types = {r.source.id: r.notes.doc_type if r.notes else None for r in ext.results}
+        ext.projects = [check_due_text(index_sources(p, by_id, doc_types), by_id) for p in kept]
         model_rejected, _, _ = verify_tree([r.model_dump() for r in result.rejected], by_id)
         ext.rejected = [{**r, "by": "model"} for r in model_rejected] + gated
-        ext.open_questions = result.open_questions
         ext.possible_handins = missed_handins(ext.projects, ext.rejected, ext.results)
     write_extraction(cdir, ext, now)
     return ext

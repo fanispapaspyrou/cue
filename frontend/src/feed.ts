@@ -1,3 +1,4 @@
+import { citing } from './markdown'
 import type { Text } from './text'
 import { athensWall, DAY, daysUntil, exact, formatWall, type Moment, parseWall } from './time'
 import type { AthensEvent, ChangeEvent, Course, Deadline, Group, Hackathon, Project, Status } from './types'
@@ -57,6 +58,8 @@ export interface Feed {
   changes: ChangeEvent[]
   /** How fresh the data is, null when the backend does not say. */
   freshness: Freshness | null
+  /** What the backend can do: build a Copy for AI pack, hide a project. */
+  capabilities: { pack: boolean; hide: boolean }
 }
 
 export interface Freshness {
@@ -129,9 +132,7 @@ export function projectItem(project: Project, course: Course, now: number): Item
   const undated = dated.some((d) => !d.at)
   const over = dated.length > 0 && !ahead && !undated
   const shown = ahead ?? (over ? dated.at(-1) : undated ? dated.find((d) => !d.at) : undefined)
-  const dates = [project.deadlines, project.instructions, project.deliverables, project.rules]
-    .flat()
-    .flatMap((x) => x.sources)
+  const dates = [...citing(project).flatMap((x) => x.sources), ...(project.project_sources ?? [])]
     .map((s) => s.date ?? 0)
     .filter((d) => d > 0)
   return {
@@ -263,7 +264,34 @@ export function buildFeed({ courses, events, hackathons, groups, changes = [], s
     readAt: courses && oldestRead(courses),
     changes: changes.toSorted((a, b) => Date.parse(b.detected) - Date.parse(a.detected)),
     freshness: freshness(status, date),
+    capabilities: status?.capabilities ?? { pack: false, hide: false },
   }
+}
+
+export interface Removed {
+  courseId: number
+  project: Project
+  at: number
+}
+
+/** The data without one project: "Not a project", before the backend has answered. */
+export function withoutProject(data: Data, id: string): { data: Data; removed: Removed | null } {
+  let removed: Removed | null = null
+  const courses = data.courses?.map((c) => {
+    const at = c.projects.findIndex((p) => p.id === id)
+    if (at < 0) return c
+    removed = { courseId: c.course.id, project: c.projects[at]!, at }
+    return { ...c, projects: c.projects.toSpliced(at, 1) }
+  })
+  return { data: removed ? { ...data, courses: courses ?? null } : data, removed }
+}
+
+/** Undo: the project back where it was, unless a reload brought it back already. */
+export function withProject(data: Data, { courseId, project, at }: Removed): Data {
+  const courses = data.courses?.map((c) =>
+    c.course.id !== courseId || c.projects.some((p) => p.id === project.id) ? c : { ...c, projects: c.projects.toSpliced(at, 0, project) },
+  )
+  return { ...data, courses: courses ?? null }
 }
 
 const WEEK = 7 * DAY

@@ -1,5 +1,5 @@
 /** Against the real `cue serve` (no mocked routes): the data folder written by serve-data.ts. */
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 
 test('home shows the projects, this week\'s changes and when Moodle was checked', async ({ page }) => {
   await page.goto('/')
@@ -32,4 +32,48 @@ test('all changes: projects first, then Moodle course by course', async ({ page 
   await expect(page.getByRole('heading', { level: 2 })).toHaveText(['In your projects', 'On Moodle: SampleDB', 'On Moodle: SampleMkt'])
   await expect(page.getByText('New file')).toBeVisible()
   await expect(page.getByText('Ώρες γραφείου')).toBeVisible()
+})
+
+const recordClipboard = (page: Page) =>
+  page.evaluate(() => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (text: string) => Promise.resolve(void copied.push(text)) },
+    })
+    Object.assign(window, { copied })
+  })
+const copied = (page: Page) => page.evaluate(() => (window as unknown as { copied: string[] }).copied)
+
+test('Copy for AI copies the pack cue serve builds from the course files', async ({ page }) => {
+  await page.goto('/projects/db-shop')
+  await expect(page.getByText(/^1 file, \d+ announcements?, about \d+K tokens$/)).toBeVisible()
+  await recordClipboard(page)
+  await page.getByRole('button', { name: 'Copy for AI' }).click()
+  await expect(page.getByText('Copied. Paste it into your chatbot.')).toBeVisible()
+  const [pack] = await copied(page)
+  expect(pack).toContain('Read these official course sources')
+  // The brief itself, word for word, with its Moodle link: not a retelling.
+  expect(pack).toContain('Η υποβολή γίνεται ηλεκτρονικά στο eduportal από ένα μόνο μέλος.')
+  expect(pack).toContain('https://moodle.example/pluginfile.php/1/mod_resource/content/1/brief.md')
+  expect(pack).not.toMatch(/token=|\/Users\//)
+})
+
+test('"Not a project" hides through cue serve, for good, until shown again', async ({ page }, info) => {
+  // Both browsers run at once against one data folder: each hides its own project.
+  const [id, title] = info.project.name === 'desktop' ? ['mkt-plan', 'Σχέδιο μάρκετινγκ για νέο προϊόν'] : ['stat-2', 'Δεύτερη σειρά ασκήσεων']
+  await page.goto(`/projects/${id}`)
+  await page.getByRole('button', { name: 'Not a project' }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+  const row = page.getByRole('link', { name: title, exact: true })
+  await expect(row).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await page.getByText(/^Hidden by you \(\d\)$/).click()
+  const entry = page.getByRole('listitem').filter({ hasText: title })
+  await entry.getByRole('button', { name: 'Show again' }).click()
+  await expect(row).toBeVisible()
+  await page.reload()
+  await expect(row).toBeVisible()
 })

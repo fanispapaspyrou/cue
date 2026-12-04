@@ -322,3 +322,107 @@ def test_old_event_title_does_not_match_a_longer_numbered_project() -> None:
     projects = [{"id": "p1", "title": "Εργασία 1"}]
     assert _project_of({"title": "Εργασία 1: deadline moved"}, projects) == "p1"
     assert _project_of({"title": "Εργασία 12: Report"}, projects) is None
+
+
+# ---------- Copy for AI pack and "Not a project" (local API only) ----------
+
+SAME_SITE = {"X-Cue-Request": "1", "Origin": "http://localhost:5173"}
+
+
+def _extracted(tmp_path: Path) -> tuple[TestClient, str]:
+    data = tmp_path / "data"
+    cdir = build_course(data)
+    extract_course(cdir, FakeLLM(), moodle_url=MOODLE)
+    pid = json.loads((cdir / "extraction.json").read_text(encoding="utf-8"))["projects"][0]["id"]
+    return TestClient(create_app_t(data)), pid
+
+
+def test_pack_endpoint(tmp_path: Path) -> None:
+    api, pid = _extracted(tmp_path)
+    res = api.get(f"/api/projects/{pid}/pack")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["project_id"] == pid and body["course_id"] == 7
+    assert "Copy for AI" in body["markdown"] and "Semester project 2026-2027" in body["markdown"]
+    assert set(body["stats"]) >= {"chars", "approx_tokens", "files_full", "truncated"}
+    assert {s["mode"] for s in body["sources"]} <= {"full", "excerpt", "unreadable", "announcement"}
+    assert api.get("/api/projects/nope/pack").status_code == 404
+    assert api.get("/api/projects/bad%20id/pack").status_code == 400
+
+
+def test_hide_and_undo(tmp_path: Path) -> None:
+    api, pid = _extracted(tmp_path)
+    assert api.post(f"/api/projects/{pid}/hide", headers=SAME_SITE).json() == {
+        "id": pid,
+        "hidden": True,
+    }
+    assert api.get("/api/courses").json()[0]["projects"] == []
+    assert api.get(f"/api/projects/{pid}/pack").status_code == 404
+    hidden = api.get("/api/hidden").json()
+    assert hidden == [
+        {
+            "id": pid,
+            "title": "Semester project",
+            "course": {
+                "id": 7,
+                "shortname": "InfIntro",
+                "fullname": hidden[0]["course"]["fullname"],
+            },
+        }
+    ]
+    assert api.delete(f"/api/projects/{pid}/hide", headers=SAME_SITE).json()["hidden"] is False
+    assert len(api.get("/api/courses").json()[0]["projects"]) == 1
+    assert api.get("/api/hidden").json() == []
+
+
+def test_hidden_list_keeps_ids_no_extraction_knows(tmp_path: Path) -> None:
+    api, _ = _extracted(tmp_path)
+    api.post("/api/projects/gone123/hide", headers=SAME_SITE)
+    assert api.get("/api/hidden").json() == [{"id": "gone123", "title": None, "course": None}]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},  # a plain HTML form cannot send a custom header
+        {"X-Cue-Request": "1", "Sec-Fetch-Site": "cross-site"},
+        # Another dev server on localhost, through the Vite proxy (another port is same-site).
+        {"X-Cue-Request": "1", "Sec-Fetch-Site": "same-site", "Origin": "http://localhost:3000"},
+        {"X-Cue-Request": "1", "Origin": "https://evil.example"},
+        {"X-Cue-Request": "1", "Origin": "null"},
+        {"X-Cue-Request": "1", "Origin": "https://localhost"},  # not how cue is served
+    ],
+)
+def test_hide_refuses_cross_site_requests(tmp_path: Path, headers: dict[str, str]) -> None:
+    api, pid = _extracted(tmp_path)
+    assert api.post(f"/api/projects/{pid}/hide", headers=headers).status_code == 403
+    assert api.delete(f"/api/projects/{pid}/hide", headers=headers).status_code == 403
+    assert api.get("/api/hidden").json() == []
+
+
+def test_hide_accepts_same_origin_without_origin_header(tmp_path: Path) -> None:
+    api, pid = _extracted(tmp_path)
+    ok = {"X-Cue-Request": "1", "Sec-Fetch-Site": "same-origin"}
+    assert api.post(f"/api/projects/{pid}/hide", headers=ok).status_code == 200
+
+
+def test_concurrent_hides_lose_nothing(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from cue.fetch import hidden_projects, set_hidden
+
+    ids = [f"p{i}" for i in range(40)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda pid: set_hidden(tmp_path, [pid], hide=True), ids))
+    assert hidden_projects(tmp_path) == set(ids)
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_v3_projects_get_v4_fields_when_served(tmp_path: Path) -> None:
+    api = TestClient(create_app_t(_data(tmp_path)))
+    course = next(c for c in api.get("/api/courses").json() if c["course"]["id"] == 7)
+    p = course["projects"][0]
+    assert p["work_mode"] == "group"  # from kind group_project
+    assert p["deliverables"] and p["task_proof"] == []  # legacy kept, new keys defaulted
+    assert [s["source_id"] for s in p["project_sources"]] == ["file:Projects/brief.pdf"]
+    assert p["project_sources"][0]["title"] == "brief.pdf"

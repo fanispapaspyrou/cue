@@ -9,13 +9,15 @@ so Postgres row-level security decides, and answering 401 without a bearer token
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -23,7 +25,8 @@ from cue.changes import load_changes, parse_since
 from cue.check import pending_extractions
 from cue.config import load_supabase_config
 from cue.extract import assign_project_ids, course_dirs, normalise, previous_extraction
-from cue.fetch import clean_text, hidden_projects, read_json
+from cue.fetch import clean_text, hidden_projects, read_json, set_hidden
+from cue.pack import build_pack, site_url
 from cue.supabase import SupabaseAuthError, SupabaseClient, SupabaseError
 
 JSONDict = dict[str, Any]
@@ -93,12 +96,77 @@ def _read_course(cdir: Path) -> JSONDict:
     projects = list(course.get("projects") or [])
     if any(not p.get("id") for p in projects):  # written before Phase 4: the ids it would get
         course["projects"] = assign_project_ids(projects, _course_meta(cdir)["id"], None)
-    # Prompt version 1 data has no hand-in fields: same defaults as the hosted API.
-    course["projects"] = [
-        {"handin": [], "obligation": "unclear", "obligation_basis": [], **p}
-        for p in course["projects"]
-    ]
+    doc_types = {
+        str(s.get("id")): str(s.get("doc_type") or "")
+        for s in extraction.get("sources") or []
+        if isinstance(s, dict)
+    }
+    course["projects"] = [normalize_project(p, doc_types) for p in course["projects"]]
     return course
+
+
+KIND_TO_WORK_MODE = {"group_project": "group", "individual_assignment": "individual"}
+LEGACY_FIELDS: dict[str, Any] = {
+    "summary": "",
+    "instructions": [],
+    "deliverables": [],
+    "rules": [],
+    "grading": [],
+    "conflicts": [],
+}
+CITING_FIELDS = (
+    "handin",
+    "obligation_basis",
+    "work_mode_basis",
+    "task_proof",
+    "deadlines",
+    "deliverables",
+    "instructions",
+    "rules",
+    "grading",
+)
+
+
+def _synth_sources(project: Mapping[str, Any], doc_types: Mapping[str, str]) -> list[JSONDict]:
+    """A project from before prompt version 4 has no source list: the sources its quotes cite."""
+    seen: dict[str, JSONDict] = {}
+    for f in CITING_FIELDS:
+        for item in project.get(f) or []:
+            for ref in item.get("sources") or [] if isinstance(item, dict) else []:
+                sid = str(ref.get("source_id") or "")
+                if not sid or sid in seen or not ref.get("verified", True):
+                    continue
+                brief = doc_types.get(sid) in ("project_brief", "assignment")
+                seen[sid] = {
+                    "source_id": sid,
+                    "role": "brief" if brief else "supporting",
+                    "title": ref.get("title") or "",
+                    "url": ref.get("url") or "",
+                    "kind": sid.split(":", 1)[0],
+                    "date": ref.get("date") or 0,
+                }
+    return sorted(seen.values(), key=lambda s: (s["role"] != "brief", s["source_id"]))
+
+
+def normalize_project(p: Mapping[str, Any], doc_types: Mapping[str, str] | None = None) -> JSONDict:
+    """One shape for every prompt version, for the UI, `cue publish` and the pack. Version 4 keys
+    are filled in for older data (work mode from the kind, sources from the quotes); the legacy
+    keys stay as empty defaults so older readers (Supabase rows, cached UIs) never break."""
+    out: JSONDict = {
+        **LEGACY_FIELDS,
+        "handin": [],
+        "obligation": "unclear",
+        "obligation_basis": [],
+        "work_mode_basis": [],
+        "task_proof": [],
+        "deadlines": [],
+        **p,
+    }
+    if not out.get("work_mode"):
+        out["work_mode"] = KIND_TO_WORK_MODE.get(str(out.get("kind")), "unclear")
+    if not out.get("project_sources"):
+        out["project_sources"] = _synth_sources(out, doc_types or {})
+    return out
 
 
 def _safe_read(cdir: Path) -> JSONDict:
@@ -233,21 +301,23 @@ def _course_from_row(row: JSONDict) -> JSONDict:
         "errors": list(row.get("errors") or []),
         "open_questions": list(row.get("open_questions") or []),
         "projects": [
-            {
-                "id": p["id"],
-                "title": p["title"],
-                "kind": p["kind"],
-                "summary": p.get("summary") or "",
-                "handin": list(p.get("handin") or []),
-                "obligation": p.get("obligation") or "unclear",
-                "obligation_basis": list(p.get("obligation_basis") or []),
-                "instructions": list(p.get("instructions") or []),
-                "deliverables": list(p.get("deliverables") or []),
-                "deadlines": list(p.get("deadlines") or []),
-                "rules": list(p.get("rules") or []),
-                "grading": list(p.get("grading") or []),
-                "conflicts": list(p.get("conflicts") or []),
-            }
+            normalize_project(
+                {
+                    "id": p["id"],
+                    "title": p["title"],
+                    "kind": p["kind"],
+                    "summary": p.get("summary") or "",
+                    "handin": list(p.get("handin") or []),
+                    "obligation": p.get("obligation") or "unclear",
+                    "obligation_basis": list(p.get("obligation_basis") or []),
+                    "instructions": list(p.get("instructions") or []),
+                    "deliverables": list(p.get("deliverables") or []),
+                    "deadlines": list(p.get("deadlines") or []),
+                    "rules": list(p.get("rules") or []),
+                    "grading": list(p.get("grading") or []),
+                    "conflicts": list(p.get("conflicts") or []),
+                }
+            )
             for p in projects_list
         ],
     }
@@ -309,6 +379,59 @@ def _map_supabase_error(exc: SupabaseError) -> HTTPException:
 
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
+# The hosted app is read-only and holds no course text: no pack, no hiding (the UI checks these).
+HOSTED_CAPABILITIES = {"pack": False, "hide": False}
+PROJECT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _check_id(project_id: str) -> None:
+    if not PROJECT_ID.fullmatch(project_id):
+        raise HTTPException(400, "bad project id")
+
+
+def same_site_only(request: Request) -> None:
+    """Guard for the local API's writes. TrustedHostMiddleware stops DNS rebinding, not a web page
+    posting a form to 127.0.0.1. A custom header cannot be sent cross-site without a CORS
+    preflight (which this API never allows), and browsers mark cross-site requests besides."""
+    if request.headers.get("x-cue-request") != "1":
+        raise HTTPException(403, "missing X-Cue-Request header")
+    # Only cue's own page: "same-site" is also another port on localhost (another dev server,
+    # through the Vite proxy, whose default CORS lets it ask), so only "same-origin" passes.
+    fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if fetch_site and fetch_site not in ("same-origin", "none"):
+        raise HTTPException(403, "not from cue's own page")
+    origin = request.headers.get("origin")
+    if origin is not None:
+        parts = urlsplit(origin)
+        if parts.scheme != "http" or parts.hostname not in LOCAL_HOSTS:
+            raise HTTPException(403, "foreign origin")
+
+
+def _find_project(data_dir: Path, project_id: str) -> tuple[Path, JSONDict, JSONDict] | None:
+    for cdir in course_dirs(data_dir):
+        course = _safe_read(cdir)
+        for p in course.get("projects") or []:
+            if str(p.get("id")) == project_id:
+                return cdir, course, p
+    return None
+
+
+def build_hidden(data_dir: Path) -> list[JSONDict]:
+    """Hidden projects with their title and course while an extraction still lists them."""
+    known: dict[str, JSONDict] = {}
+    for cdir in course_dirs(data_dir):
+        course = _safe_read(cdir)
+        meta = course.get("course") or _course_meta(cdir)
+        for p in course.get("projects") or []:
+            known[str(p.get("id"))] = {
+                "id": str(p.get("id")),
+                "title": p.get("title"),
+                "course": meta,
+            }
+    return [
+        known.get(pid, {"id": pid, "title": None, "course": None})
+        for pid in sorted(hidden_projects(data_dir))
+    ]
 
 
 def create_app(data_dir: Path, allowed_hosts: Sequence[str] = LOCAL_HOSTS) -> FastAPI:
@@ -336,7 +459,34 @@ def create_app(data_dir: Path, allowed_hosts: Sequence[str] = LOCAL_HOSTS) -> Fa
 
     @app.get("/api/status")
     def status() -> JSONDict:
-        return build_status(data_dir)
+        return {**build_status(data_dir), "capabilities": {"pack": True, "hide": True}}
+
+    @app.get("/api/projects/{project_id}/pack")
+    def pack(project_id: str) -> JSONDict:
+        _check_id(project_id)
+        if project_id in hidden_projects(data_dir):
+            raise HTTPException(404, "project hidden")
+        found = _find_project(data_dir, project_id)
+        if found is None:
+            raise HTTPException(404, "no such project")
+        cdir, course, project = found
+        return build_pack(cdir, course, project, moodle_url=site_url(data_dir)).to_dict()
+
+    @app.post("/api/projects/{project_id}/hide", dependencies=[Depends(same_site_only)])
+    def hide(project_id: str) -> JSONDict:
+        _check_id(project_id)
+        set_hidden(data_dir, [project_id], hide=True)
+        return {"id": project_id, "hidden": True}
+
+    @app.delete("/api/projects/{project_id}/hide", dependencies=[Depends(same_site_only)])
+    def unhide(project_id: str) -> JSONDict:
+        _check_id(project_id)
+        set_hidden(data_dir, [project_id], hide=False)
+        return {"id": project_id, "hidden": False}
+
+    @app.get("/api/hidden")
+    def hidden() -> list[JSONDict]:
+        return build_hidden(data_dir)
 
     def hand_written(name: str) -> JSONResponse:
         path = data_dir / f"{name}.json"
@@ -429,7 +579,7 @@ def create_hosted_app(
         except SupabaseError as exc:
             raise _map_supabase_error(exc) from None
         if not rows:
-            return _empty_status()
+            return {**_empty_status(), "capabilities": HOSTED_CAPABILITIES}
         row = rows[0]
         return {
             "last_check": row.get("last_check"),
@@ -438,6 +588,7 @@ def create_hosted_app(
             "last_result": row.get("last_result"),
             "last_error": row.get("last_error"),
             "pending_extract": list(row.get("pending_extract") or []),
+            "capabilities": HOSTED_CAPABILITIES,
         }
 
     @app.get("/api/events")

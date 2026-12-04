@@ -187,16 +187,22 @@ def print_extraction(ext: CourseExtraction) -> None:
     elif not ext.projects:
         print("  nothing to hand in found for this year")
     for p in ext.projects:
-        print(f"  * {p['title']} ({p['kind']}, {p.get('obligation', 'unclear')})")
+        mode = p.get("work_mode", "unclear")
+        print(f"  * {p['title']} ({p['kind']}, {mode}, {p.get('obligation', 'unclear')})")
         for item in p.get("handin", [])[:1]:
             refs = "; ".join(_ref(r) for r in item.get("sources", [])[:1])
             print(f"      hand-in: {item['text']}  <- {refs}")
         for d in p.get("deadlines", []):
             due = d.get("due") or "no date"
+            said = f'"{d["due_text"]}"  ' if d.get("due_text") else ""
             refs = "; ".join(_ref(r) for r in d.get("sources", []))
-            print(f"      {due:16}  {d['what']}  [{d['status']}]  <- {refs}")
+            print(f"      {due:16}  {d['what']}  {said}[{d['status']}]  <- {refs}")
         if not p.get("deadlines"):
             print("      no deadline found")
+        listed = p.get("project_sources") or []
+        if listed:
+            briefs = sum(1 for s in listed if s.get("role") == "brief")
+            print(f"      sources: {len(listed)} ({briefs} brief)")
     for rej in ext.rejected:
         why = f"{rej['reason']}, {rej.get('by', 'model')}"
         print(f"  - left out: {rej['title']} [{why}] {rej['detail']}")

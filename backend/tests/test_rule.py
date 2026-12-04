@@ -47,16 +47,14 @@ def _project(title: str, sid: str = "file:brief.pdf", **over: Any) -> dict[str, 
     p: dict[str, Any] = {
         "title": title,
         "kind": "group_project",
-        "summary": "",
+        "work_mode": "group",
+        "work_mode_basis": [{"text": "ομάδες των 3", "sources": [_ref(sid)]}],
         "handin": [{"text": "send by e-mail", "sources": [_ref(sid)]}],
         "obligation": "required",
         "obligation_basis": [{"text": "υποχρεωτική", "sources": [_ref(sid)]}],
-        "instructions": [{"text": "do it", "sources": [_ref(sid)]}],
-        "deliverables": [],
+        "task_proof": [{"text": "do it", "sources": [_ref(sid)]}],
         "deadlines": [],
-        "rules": [],
-        "grading": [],
-        "conflicts": [],
+        "project_sources": [],
     }
     p.update(over)
     return p
@@ -83,7 +81,7 @@ def test_gate_rejects_exercises_without_verified_handin_proof() -> None:
 
 def test_gate_rejects_work_with_nothing_to_do_yet() -> None:
     _, rejected = gate(
-        [_project("Εργασίες στο σπίτι", instructions=[], deliverables=[])],
+        [_project("Εργασίες στο σπίτι", task_proof=[])],
         [_result("file:brief.pdf")],
     )
     assert rejected[0]["reason"] == "not_yet"
@@ -115,7 +113,7 @@ def test_gate_judges_linked_pages_by_their_own_date() -> None:
     old_link = _result(url, kind="link", date=OLD, year="past")
     page = _result("course:page", kind="course", date=0, year="unknown")
     p = _project("Άσκηση 01", url)
-    p["instructions"].append({"text": "x", "sources": [_ref("course:page")]})
+    p["task_proof"].append({"text": "x", "sources": [_ref("course:page")]})
     _, rejected = gate([p], [old_link, page])
     assert rejected[0]["reason"] == "old"
 
@@ -228,7 +226,7 @@ def test_eval_scores_keep_drop_obligation_and_extras() -> None:
 
 def test_gate_needs_a_verified_instruction() -> None:
     p = _project("Project")
-    p["instructions"] = [{"text": "x", "sources": [_ref("file:brief.pdf", verified=False)]}]
+    p["task_proof"] = [{"text": "x", "sources": [_ref("file:brief.pdf", verified=False)]}]
     _, rejected = gate([p], [_result("file:brief.pdf")])
     assert rejected[0]["reason"] == "not_yet"
 

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import ATHENS, MOODLE, build_course
+from helpers import ATHENS, MOODLE, build_course, offer_file
 
 from cue.cli import main, print_extraction
 from cue.extract import (
+    PROMPT_VERSION,
     CourseProjects,
     Effort,
     ExtractError,
@@ -17,9 +19,13 @@ from cue.extract import (
     SourceNotes,
     T,
     Usage,
+    assign_project_ids,
+    check_due_text,
     classify_year,
     extract_course,
     find_quote,
+    index_sources,
+    match_projects,
     normalise,
     verify_ref,
 )
@@ -62,7 +68,8 @@ PROJECTS = {
         {
             "title": "Semester project",
             "kind": "group_project",
-            "summary": "A report.",
+            "work_mode": "group",
+            "work_mode_basis": [],  # no proof: the gate must turn this into "unclear"
             "handin": [
                 {
                     "text": "A PDF report is the deliverable",
@@ -77,8 +84,7 @@ PROJECTS = {
             ],
             "obligation": "required",
             "obligation_basis": [],  # no proof: the gate must turn this into "unclear"
-            "instructions": [],
-            "deliverables": [
+            "task_proof": [
                 {
                     "text": "One PDF report",
                     "sources": [
@@ -110,13 +116,13 @@ PROJECTS = {
                     ],
                 }
             ],
-            "rules": [],
-            "grading": [],
-            "conflicts": ["The brief says 15/12, a later announcement says 20/12."],
+            "project_sources": [
+                {"source_id": "file:Projects/brief.pdf", "role": "brief"},
+                {"source_id": "file:Projects/invented.pdf", "role": "brief"},  # must be dropped
+            ],
         }
     ],
     "rejected": [],
-    "open_questions": [],
 }
 
 
@@ -188,7 +194,21 @@ def test_extract_course_end_to_end(tmp_path: Path) -> None:
     assert refs[0]["verified"] is True and refs[0]["url"].endswith("discuss.php?d=501")
     assert refs[1]["verified"] is False
 
+    # Version 4: a classifier and index, with no retold instructions.
+    p = ext.projects[0]
+    assert "instructions" not in p and "summary" not in p and "open_questions" not in p
+    assert p["work_mode"] == "unclear" and p["obligation"] == "unclear"  # no verified words
+    assert p["deadlines"][0]["due_text_verified"] is True  # "20/12/2026" is in the post
+    listed = {s["source_id"]: s for s in p["project_sources"]}
+    assert set(listed) == {"file:Projects/brief.pdf", "post:501"}  # invented id dropped
+    assert listed["file:Projects/brief.pdf"]["role"] == "brief"
+    assert listed["file:Projects/brief.pdf"]["title"] == "brief.pdf"
+    assert "/pluginfile.php/" in listed["file:Projects/brief.pdf"]["url"]
+    assert listed["post:501"]["role"] == "supporting"  # added: a verified quote cites it
+    assert listed["post:501"]["kind"] == "post"
+
     out = json.loads((cdir / "extraction.json").read_text(encoding="utf-8"))
+    assert out["prompt_version"] == PROMPT_VERSION == 4
     assert out["academic_year"] == "2026-2027"
     assert out["quotes"] == {"checked": 4, "unverified": 1}
     srcs = {s["id"]: s for s in out["sources"]}
@@ -354,6 +374,7 @@ def test_same_file_filed_twice_is_screened_once(tmp_path: Path) -> None:
     copy.write_bytes((cdir / "files/Projects/brief.pdf").read_bytes())
     manifest["files"]["https://moodle.test/copy"] = {**entry, "path": "Projects/Folder/brief.pdf"}
     (cdir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    offer_file(cdir, "https://moodle.test/copy", "brief.pdf")
     llm = FakeLLM()
     ext = extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
     # Same title, section, date and text: one call, both sources get the notes.
@@ -466,6 +487,109 @@ def test_dry_run_counts_stage2_when_only_it_is_missing(tmp_path: Path) -> None:
     (cdir / "extraction.json").write_text(json.dumps(data), encoding="utf-8")
     dry = extract_course(cdir, None, moodle_url=MOODLE, now=NOW)
     assert dry.estimates == [] and dry.needs_assemble
+
+
+def test_new_stage2_version_keeps_every_cached_stage1_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stage 1 keys depend on SCREEN_PROMPT_VERSION only: a stage 2 change costs no re-screening."""
+    import cue.extract as ex
+
+    cdir = build_course(tmp_path)
+    extract_course(cdir, FakeLLM(), moodle_url=MOODLE, now=NOW)
+    monkeypatch.setattr(ex, "PROMPT_VERSION", 99)
+    llm = FakeLLM()
+    extract_course(cdir, llm, moodle_url=MOODLE, now=NOW)
+    assert [m for m, _ in llm.calls] == ["assemble"]  # no stage 1 call
+
+
+def _src(sid: str, title: str, text: str = "text") -> Source:
+    return Source(id=sid, kind=sid.split(":", 1)[0], title=title, pages=[Page(1, text)], url="u")
+
+
+def test_index_sources_checks_ids_normalises_and_adds_cited_sources() -> None:
+    nfc = unicodedata.normalize("NFC", "file:Εργασία.pdf")
+    nfd = unicodedata.normalize("NFD", nfc)
+    by_id = {
+        nfc: _src(nfc, "Εργασία.pdf"),
+        "file:syllabus.pdf": _src("file:syllabus.pdf", "Syllabus"),
+        "file:guide.pdf": _src("file:guide.pdf", "Guide"),
+        "post:1": _src("post:1", "News"),
+    }
+    project = {
+        "title": "Project",
+        "project_sources": [
+            {"source_id": nfd, "role": "supporting"},
+            {"source_id": nfc, "role": "brief"},  # listed twice: brief wins
+            {"source_id": "file:made-up.pdf", "role": "brief"},
+        ],
+        "handin": [{"text": "x", "sources": [{"source_id": "file:guide.pdf", "verified": True}]}],
+        "deadlines": [
+            {"what": "x", "sources": [{"source_id": "post:1", "verified": True}]},
+            {"what": "y", "sources": [{"source_id": "file:syllabus.pdf", "verified": False}]},
+        ],
+    }
+    doc_types = {"file:guide.pdf": "project_brief", "post:1": "announcement"}
+    out = index_sources(project, by_id, doc_types)["project_sources"]
+    assert [(s["source_id"], s["role"]) for s in out] == [
+        ("file:guide.pdf", "brief"),  # cited, and stage 1 called it a brief
+        (nfc, "brief"),
+        ("post:1", "supporting"),
+    ]  # the unverified syllabus quote adds nothing, the made-up id is gone
+    assert out[1]["title"] == "Εργασία.pdf" and out[1]["url"] == "u" and out[1]["kind"] == "file"
+
+    # A lecture deck is never a brief, whatever stage 2 says.
+    deck = {"project_sources": [{"source_id": "file:syllabus.pdf", "role": "brief"}]}
+    listed = index_sources(deck, by_id, {"file:syllabus.pdf": "lecture"})["project_sources"]
+    assert [s["role"] for s in listed] == ["supporting"]
+    # A syllabus stays the brief when it is the only description of the work...
+    only = index_sources(deck, by_id, {"file:syllabus.pdf": "course_info"})["project_sources"]
+    assert [s["role"] for s in only] == ["brief"]
+    # ...and not when the work has a brief of its own.
+    both = {"project_sources": [*deck["project_sources"], {"source_id": nfc, "role": "brief"}]}
+    types = {"file:syllabus.pdf": "course_info", nfc: "project_brief"}
+    roles = {
+        s["source_id"]: s["role"] for s in index_sources(both, by_id, types)["project_sources"]
+    }
+    assert roles == {nfc: "brief", "file:syllabus.pdf": "supporting"}
+    # ...including a brief that only a verified quote cites (else the whole syllabus goes into
+    # the Copy for AI pack as a brief).
+    cited = {**deck, "handin": project["handin"]}
+    types = {"file:syllabus.pdf": "course_info", "file:guide.pdf": "project_brief"}
+    roles = {
+        s["source_id"]: s["role"] for s in index_sources(cited, by_id, types)["project_sources"]
+    }
+    assert roles == {"file:guide.pdf": "brief", "file:syllabus.pdf": "supporting"}
+
+
+def test_project_keeps_its_id_from_v3_to_v4_even_when_renamed() -> None:
+    v3 = {
+        "id": "abc123",
+        "title": "Ομαδική εργασία εξαμήνου",
+        "kind": "group_project",
+        "instructions": [{"text": "x", "sources": [{"source_id": "file:brief.pdf"}]}],
+        "deliverables": [{"text": "y", "sources": [{"source_id": "file:brief.pdf"}]}],
+    }
+    v4 = {
+        "title": "Εργασία εξαμήνου",
+        "kind": "group_project",
+        "handin": [{"text": "x", "sources": [{"source_id": "file:brief.pdf"}]}],
+        "project_sources": [{"source_id": "file:brief.pdf", "role": "brief"}],
+    }
+    assert match_projects([v3], [v4]) == {0: 0}
+    assert assign_project_ids([v4], 47, {"projects": [v3]})[0]["id"] == "abc123"
+
+
+def test_due_text_is_verified_only_when_the_source_says_it() -> None:
+    by_id = {"post:1": _src("post:1", "News", "Παράδοση έως 21.10.2026 @ 23:59 στο eduportal")}
+    project = {
+        "deadlines": [
+            {"due_text": "21.10.2026 @ 23:59", "sources": [{"source_id": "post:1"}]},
+            {"due_text": "end of October", "sources": [{"source_id": "post:1"}]},
+        ]
+    }
+    out = check_due_text(project, by_id)["deadlines"]
+    assert [d["due_text_verified"] for d in out] == [True, False]
 
 
 def test_cli_summary_shows_announcement_date(capsys: pytest.CaptureFixture[str]) -> None:

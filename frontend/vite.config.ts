@@ -18,18 +18,31 @@ const readJson = (path: string) => {
   }
 }
 
+/** A JSON list of `T` from a file in backend/data, empty when it is missing or broken. */
+const listOf = <T,>(name: string, keep: (x: unknown) => x is T): T[] => {
+  const data = readJson(join(dataDir, name))
+  return Array.isArray(data) ? data.filter(keep) : []
+}
+
 /** Every fetched course. One that was never extracted, or whose file is broken, is still listed with
- *  an error: the UI must not say "nothing to hand in" about a course nobody read. */
+ *  an error: the UI must not say "nothing to hand in" about a course nobody read. Like `cue serve`,
+ *  leaves out courses dropped with `cue skip` and projects marked "Not a project". */
 function readCourses(): object[] | null {
   if (!existsSync(coursesDir)) return null
-  const dirs = readdirSync(coursesDir).map((d) => join(coursesDir, d))
+  const skipped = new Set(listOf('skipped_courses.json', (x): x is number => typeof x === 'number'))
+  const hidden = new Set(listOf('hidden_projects.json', (x): x is string => typeof x === 'string').map((x) => x.trim()))
+  // Folders are named "<course id>-<shortname>".
+  const dirs = readdirSync(coursesDir)
+    .filter((d) => !skipped.has(Number.parseInt(d, 10)))
+    .map((d) => join(coursesDir, d))
   if (!dirs.some((d) => existsSync(join(d, 'extraction.json')))) return null
   return dirs.flatMap((dir) => {
     const extraction = readJson(join(dir, 'extraction.json'))
     if (extraction) {
       // The per-source debug list is large and the UI never shows it.
       const { sources: _sources, ...course } = extraction
-      return [course]
+      const projects = Array.isArray(course.projects) ? course.projects : []
+      return [{ ...course, projects: projects.filter((p: { id?: unknown }) => !(typeof p.id === 'string' && hidden.has(p.id))) }]
     }
     if (!existsSync(join(dir, 'course.json')) && !existsSync(join(dir, 'extraction.json'))) return []
     const { id = 0, shortname = '', fullname = basename(dir) } = readJson(join(dir, 'course.json')) ?? {}
@@ -41,19 +54,41 @@ function readCourses(): object[] | null {
 /** Where `cue serve` listens. Set CUE_API to use another port (the e2e tests do). */
 const cueApi = process.env.CUE_API ?? 'http://127.0.0.1:8765'
 
+/** What `cue serve` needs to see of a request: who sent it (its CSRF check on "Not a project") and
+ *  what it carries. Never cookies: cue has none. */
+const FORWARDED = ['authorization', 'content-type', 'origin', 'referer', 'sec-fetch-site', 'x-cue-request']
+
+const body = (req: Connect.IncomingMessage) =>
+  new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+
 /** Hands /api to `cue serve`, and is never part of a build. When `cue serve` is not running, it
  *  reads backend/data itself as a fallback: courses from `cue extract`, events and hackathons from
- *  files you write. The change log and status need `cue serve`. What does not exist is a 404. */
+ *  files you write. The change log, status, Copy for AI and "Not a project" need `cue serve`. What
+ *  does not exist is a 404. */
 function localApi(): Plugin {
   const proxy: Connect.NextHandleFunction = (req, res, next) => {
     const headers: Record<string, string> = {}
-    if (typeof req.headers.authorization === 'string') headers.authorization = req.headers.authorization
-    if (typeof req.headers['content-type'] === 'string') headers['content-type'] = req.headers['content-type']
-    fetch(new URL(req.originalUrl ?? req.url ?? '/', cueApi), {
-      method: req.method,
-      headers,
-      signal: AbortSignal.timeout(15_000),
-    })
+    for (const name of FORWARDED) {
+      const value = req.headers[name]
+      if (typeof value === 'string') headers[name] = value
+    }
+    const method = req.method ?? 'GET'
+    const read = method === 'GET' || method === 'HEAD' ? Promise.resolve(undefined) : body(req)
+    read
+      .then((payload) =>
+        fetch(new URL(req.originalUrl ?? req.url ?? '/', cueApi), {
+          method,
+          headers,
+          body: payload && payload.length > 0 ? new Uint8Array(payload) : undefined,
+          // A pack of a large course takes a while to build.
+          signal: AbortSignal.timeout(30_000),
+        }),
+      )
       .then(async (answer) => {
         res.statusCode = answer.status
         const ct = answer.headers.get('content-type')

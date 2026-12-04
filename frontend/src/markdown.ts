@@ -1,15 +1,5 @@
 import type { Text } from './text'
-import type { Course, Project, Source, SourcedText } from './types'
-
-export type BriefKind = 'file' | 'post' | 'page' | 'link'
-
-export interface ProjectBrief {
-  source_id: string
-  title: string
-  url: string
-  kind: BriefKind
-  mentions: number
-}
+import type { Course, Deadline, Project, ProjectSource, Source, SourcedText, WorkMode } from './types'
 
 /** Where a quote is, in a few words: "p. 3", "announcement". */
 export function place(s: Source, t: Text): string {
@@ -24,113 +14,111 @@ export function place(s: Source, t: Text): string {
 /** Only web links leave the app, whatever the data says. */
 export const webUrl = (url: string | undefined) => (url && /^https?:\/\//i.test(url) ? url : null)
 
-function briefKind(sourceId: string): BriefKind {
-  if (sourceId.startsWith('file:')) return 'file'
-  if (sourceId.startsWith('post:')) return 'post'
-  if (sourceId.startsWith('link:')) return 'link'
-  return 'page'
+const KIND_MODE: Partial<Record<Project['kind'], WorkMode>> = { group_project: 'group', individual_assignment: 'individual' }
+
+/** Group or individual, as a source says it. Data saved before prompt version 4 knows only the kind. */
+export const workMode = (p: Project): WorkMode => p.work_mode ?? KIND_MODE[p.kind] ?? 'unclear'
+
+/** Every list of quotes a project carries, newest fields first (older data has the legacy ones). */
+export function citing(p: Project): (SourcedText | Deadline)[] {
+  return [
+    ...(p.handin ?? []),
+    ...(p.task_proof ?? []),
+    ...(p.obligation_basis ?? []),
+    ...(p.work_mode_basis ?? []),
+    ...p.deadlines,
+    ...(p.deliverables ?? []),
+    ...(p.instructions ?? []),
+    ...(p.rules ?? []),
+    ...(p.grading ?? []),
+  ]
 }
 
-const kindOrder: Record<BriefKind, number> = { file: 0, post: 1, page: 2, link: 3 }
+export type SourceKind = 'file' | 'post' | 'page' | 'link'
 
-/** Deduplicated official Moodle source links cited anywhere in the project, files first. */
-export function projectBriefs(project: Project): ProjectBrief[] {
-  const allSources: Source[] = [
-    ...(project.handin ?? []),
-    ...(project.obligation_basis ?? []),
-    ...project.deadlines,
-    ...project.deliverables,
-    ...project.instructions,
-    ...project.rules,
-    ...project.grading,
-  ].flatMap((entry) => entry.sources)
+export const sourceKind = (sourceId: string): SourceKind =>
+  sourceId.startsWith('file:') ? 'file' : sourceId.startsWith('post:') ? 'post' : sourceId.startsWith('link:') ? 'link' : 'page'
 
-  const byUrl = new Map<string, ProjectBrief>()
-  for (const s of allSources) {
-    const url = webUrl(s.url)
-    if (!url) continue
-    const existing = byUrl.get(url)
-    const fallbackTitle = s.source_id.replace(/^(file|post|assign|page|course|link):/, '')
-    const title = (s.title ?? '').trim() || fallbackTitle
-    if (existing) {
-      existing.mentions += 1
-      if (!existing.title && title) existing.title = title
-    } else {
-      byUrl.set(url, {
-        source_id: s.source_id,
-        title,
-        url,
-        kind: briefKind(s.source_id),
-        mentions: 1,
-      })
+/** The project's own sources on Moodle, briefs first. The backend lists them; a copy saved before it did
+ *  gets them from the sources its quotes cite. */
+export function projectSources(p: Project): ProjectSource[] {
+  const listed = p.project_sources?.filter((s) => webUrl(s.url)) ?? []
+  if (listed.length > 0) return listed.toSorted((a, b) => Number(a.role !== 'brief') - Number(b.role !== 'brief'))
+  const seen = new Map<string, ProjectSource>()
+  for (const s of citing(p).flatMap((x) => x.sources)) {
+    if (!webUrl(s.url) || seen.has(s.source_id) || !s.verified) continue
+    const title = (s.title ?? '').trim() || s.source_id.replace(/^\w+:/, '')
+    seen.set(s.source_id, { source_id: s.source_id, role: 'supporting', title, url: s.url!, kind: sourceKind(s.source_id), date: s.date ?? 0 })
+  }
+  return [...seen.values()]
+}
+
+/** The one quote that shows why cue calls this a project: where a source says it is handed in. */
+export function proofQuote(p: Project): Source | null {
+  for (const list of [p.handin, p.task_proof, p.obligation_basis]) {
+    const found = (list ?? []).flatMap((x) => x.sources).find((s) => s.verified && s.quote)
+    if (found) return found
+  }
+  return null
+}
+
+/** The date as the teacher wrote it, in quotes when it was found word for word. */
+export function teacherWords(d: Deadline): string {
+  const said = d.due_text.trim()
+  if (!said) return ''
+  return d.due_text_verified ? `«${said}»` : said
+}
+
+const mdLabel = (s: string) => s.replace(/[\\[\]]/g, '\\$&')
+
+/** When the full pack cannot be built (hosted cue holds no course text, or the local API is down):
+ *  what cue knows about the project and the links to its sources, never a retelling of them. */
+export function linksOnlyMarkdown(project: Project, course: Course, t: Text): string {
+  const mode = workMode(project)
+  const facts = [
+    `- ${t.courseLabel}: ${course.course.fullname}`,
+    mode !== 'unclear' ? `- ${t.workModeLabel}: ${t.workMode[mode]}` : '',
+    project.obligation && project.obligation !== 'unclear' ? `- ${t.statusLabel}: ${t.obligation[project.obligation]}` : '',
+    ...project.deadlines.map((d) => `- ${d.what}: ${teacherWords(d) || d.due || t.noDate}`),
+  ].filter(Boolean)
+  const lines = [`# ${project.title}`, '', t.linksOnlyPrompt, '', ...facts]
+  const sources = projectSources(project)
+  if (sources.length > 0) {
+    lines.push('', `## ${t.sourcesOnMoodle}`, ...sources.map((s) => `- [${mdLabel(s.title)}](<${s.url}>)`))
+  }
+  return lines.join('\n') + '\n'
+}
+
+/** Copies text that is still being fetched. Safari only lets a page write to the clipboard during the
+ *  click itself, so the write starts now with a promise of the text (ClipboardItem), not after an await.
+ *  Falls back to writeText where ClipboardItem is missing. */
+export async function copyText(text: Promise<string>): Promise<boolean> {
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+    try {
+      const blob = text.then((s) => new Blob([s], { type: 'text/plain' }))
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
+      return true
+    } catch {
+      // Firefox before 127 and some embedded views refuse a promise: try the plain way.
     }
   }
-  return [...byUrl.values()].toSorted(
-    (a, b) => kindOrder[a.kind] - kindOrder[b.kind] || b.mentions - a.mentions || a.title.localeCompare(b.title),
-  )
-}
-
-/** The whole project as an AI-ready brief a student can paste into any AI chatbot. */
-export function toMarkdown(project: Project, course: Course, t: Text): string {
-  const cite = (sources: Source[]) =>
-    sources.map((s) => {
-      const url = webUrl(s.url)
-      const name = [s.title, place(s, t)].filter(Boolean).join(', ')
-      const flag = s.verified ? '' : ` (${t.quoteNotFound})`
-      return `  > ${s.quote.replace(/\s+/g, ' ')}\n  > (${url ? `${name}, <${url}>` : name})${flag}`
-    })
-  const list = (title: string, items: SourcedText[]) =>
-    items.length === 0
-      ? []
-      : [`## ${title}`, items.map((i) => [`- ${i.text}${i.sources.length === 0 ? ` (${t.noSource})` : ''}`, ...cite(i.sources)].join('\n')).join('\n')]
-  const plain = (title: string, items: string[]) =>
-    items.length === 0 ? [] : [`## ${title}`, items.map((i) => `- ${i}`).join('\n')]
-
-  const kindText = t.projectKinds[project.kind]
-  const metaLines = [
-    `- **${t.courseLabel}:** ${course.course.fullname}`,
-    kindText ? `- **${t.typeLabel}:** ${kindText}` : '',
-    project.obligation ? `- **${t.statusLabel}:** ${t.obligation[project.obligation]}` : '',
-  ].filter(Boolean)
-
-  const mdLabel = (s: string) => s.replace(/[\\[\]]/g, '\\$&')
-  const briefs = projectBriefs(project)
-  const briefsSection =
-    briefs.length === 0
-      ? []
-      : [`## ${t.officialBriefs}`, briefs.map((b) => `- [${mdLabel(b.title)}](<${b.url}>) (${t.sourceKinds[b.kind]})`).join('\n')]
-
-  const deadlines = project.deadlines.map((d) => {
-    const status = t.status[d.status]
-    const due = d.due ? d.due.replace('T', ' ') + (d.due_text ? ` (${d.due_text})` : '') : d.due_text || t.noDate
-    return { text: `**${d.what}**: ${due}${status ? `, ${status}` : ''}`, sources: d.sources }
-  })
-  return (
-    [
-      `# ${project.title}`,
-      metaLines.join('\n'),
-      `> **${t.aiGuideHeading}:** ${t.aiGuideIntro}`,
-      project.summary,
-      ...briefsSection,
-      ...list(t.deadlines, deadlines),
-      ...list(t.howToSubmit, project.handin ?? []),
-      ...list(t.deliverables, project.deliverables),
-      ...list(t.rules, project.rules),
-      ...list(t.instructions, project.instructions),
-      ...list(t.grading, project.grading),
-      ...plain(t.conflicts, project.conflicts),
-    ]
-      .filter(Boolean)
-      .join('\n\n') + '\n'
-  )
-}
-
-export async function copyMarkdown(markdown: string): Promise<boolean> {
   if (!navigator.clipboard?.writeText) return false
   try {
-    await navigator.clipboard.writeText(markdown)
+    await navigator.clipboard.writeText(await text)
     return true
   } catch {
     return false
   }
+}
+
+/** Saves the pack as a .md file: for a clipboard that refuses, or a pack too long to paste. */
+export function downloadMarkdown(name: string, markdown: string) {
+  const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'cue'}.md`
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }

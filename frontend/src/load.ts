@@ -1,6 +1,6 @@
 import type { Data } from './feed'
 import { parseWall } from './time'
-import type { AthensEvent, ChangeEvent, Course, Group, Hackathon, Status } from './types'
+import type { AthensEvent, ChangeEvent, Course, Group, Hackathon, HiddenProject, PackResponse, Status } from './types'
 
 export class UnauthorizedError extends Error {}
 
@@ -88,11 +88,47 @@ export function readChange(x: unknown): ChangeEvent | null {
 export function readStatus(x: unknown): Status | null {
   if (!isRaw(x)) return null
   const result = x.last_result
+  const can = isRaw(x.capabilities) ? x.capabilities : {}
   return {
     last_check: iso(x.last_check),
     last_attempt: iso(x.last_attempt),
     last_result: result === 'ok' || result === 'partial' || result === 'failed' ? result : null,
+    // Only an explicit true: a backend that does not say cannot do it.
+    capabilities: { pack: can.pack === true, hide: can.hide === true },
   }
+}
+
+/** The Copy for AI pack of one project, built by local `cue serve`. */
+export async function fetchPack(projectId: string): Promise<PackResponse> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pack`, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(30_000),
+  })
+  const isJson = res.headers.get('content-type')?.includes('json') ?? false
+  if (!res.ok || !isJson) throw new Error(`pack: ${res.status}`)
+  const body = (await res.json()) as PackResponse
+  if (typeof body.markdown !== 'string' || !body.markdown) throw new Error('pack: empty')
+  return body
+}
+
+/** "Not a project" (hide) or its undo. The header proves the request comes from cue's own page. */
+export async function setProjectHidden(projectId: string, hide: boolean): Promise<void> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/hide`, {
+    method: hide ? 'POST' : 'DELETE',
+    headers: { 'X-Cue-Request': '1' },
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!res.ok) throw new Error(`hide: ${res.status}`)
+}
+
+export async function fetchHidden(): Promise<HiddenProject[]> {
+  const list = await get('hidden')
+  return (list ?? []).filter(isRaw).flatMap((x) => {
+    if (!text(x.id)) return []
+    const c = isRaw(x.course) ? x.course : null
+    const course = c && typeof c.id === 'number' ? { id: c.id, shortname: text(c.shortname), fullname: text(c.fullname) } : null
+    return [{ id: text(x.id), title: text(x.title) || null, course }]
+  })
 }
 
 function readGroup(x: unknown): Group | null {

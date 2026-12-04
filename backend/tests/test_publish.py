@@ -523,6 +523,12 @@ def test_hosted_app_requires_bearer_token_and_matches_cue_serve_shapes(tmp_path:
     assert set(h_status.keys()) == set(l_status.keys())
     assert h_status["pending_extract"] == l_status["pending_extract"]
     assert h_status["last_result"] == l_status["last_result"]
+    # Only the local app can build packs and hide projects: the hosted one holds no course text.
+    assert l_status["capabilities"] == {"pack": True, "hide": True}
+    assert h_status["capabilities"] == {"pack": False, "hide": False}
+    h_project = h_courses.json()[1]["projects"][0]
+    assert h_project["work_mode"] in ("group", "individual", "unclear")
+    assert isinstance(h_project["project_sources"], list)
 
     # Events & hackathons.
     assert hosted.get("/api/events", headers=auth).json()[0]["id"] == "e1"
