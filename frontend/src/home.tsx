@@ -19,7 +19,8 @@ function nextUp(items: Item[], isNew: (item: Item) => boolean): Item[] {
   return items.filter((i) => first.has(i) || isNew(i))
 }
 
-/** Semester radar: two-week strip when anything dated is ahead, then projects, Moodle changes, and opportunities. */
+/** Calm semester overview: two-week strip only when dated items exist, concise project rows,
+ *  meaningful changes only, and balanced layout that breathes when Opportunities is empty. */
 export function Home() {
   const t = useText()
   const { feed, now, isNew, isCourseVisible, showAllCourses } = useApp()
@@ -34,6 +35,7 @@ export function Home() {
   const today = Math.floor(now / DAY) * DAY
   const days = byDay(visibleItems)
   const hasFortnightEntries = Array.from({ length: 14 }, (_, i) => today + i * DAY).some((day) => (days.get(day)?.length ?? 0) > 0)
+  const hasOpportunities = opportunities.length > 0 || (feed?.problems.some((p) => p === 'events' || p === 'hackathons') ?? false)
 
   return (
     <Page title="">
@@ -42,7 +44,7 @@ export function Home() {
         <>
           <CourseFilterBanner />
           {hasFortnightEntries && <Fortnight items={visibleItems} />}
-          <div className="grid gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+          <div className={hasOpportunities ? 'grid gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]' : 'max-w-3xl space-y-14'}>
             <div className="space-y-14">
               <Part name={t.projects} to="/projects" all={t.seeAll.projects} count={projects.length}>
                 {allCoursesHidden ? (
@@ -53,7 +55,7 @@ export function Home() {
                     </button>
                   </p>
                 ) : projects.length > 0 ? (
-                  <Rows items={nextUp(projects, isNew)} />
+                  <Rows items={nextUp(projects, isNew)} compact />
                 ) : (
                   <Nothing section="projects" />
                 )}
@@ -67,7 +69,7 @@ export function Home() {
               <WeekChanges />
             </div>
             <Part name={t.opportunities} to="/opportunities" all={t.seeAll.opportunities} count={opportunities.length}>
-              {opportunities.length > 0 ? <Rows items={nextUp(opportunities, isNew)} /> : <Nothing section="opportunities" />}
+              {opportunities.length > 0 ? <Rows items={nextUp(opportunities, isNew)} compact /> : <Nothing section="opportunities" />}
               <Incomplete section="events" />
               <Incomplete section="hackathons" />
             </Part>

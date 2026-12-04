@@ -70,7 +70,7 @@ export function projectBriefs(project: Project): ProjectBrief[] {
   )
 }
 
-/** The whole project as an AI-ready brief a student can paste into ChatGPT/Claude or save as .md. */
+/** The whole project as an AI-ready brief a student can paste into any AI chatbot. */
 export function toMarkdown(project: Project, course: Course, t: Text): string {
   const cite = (sources: Source[]) =>
     sources.map((s) => {
@@ -133,13 +133,4 @@ export async function copyMarkdown(markdown: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-export function download(title: string, markdown: string) {
-  const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim() || 'project'}.md`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

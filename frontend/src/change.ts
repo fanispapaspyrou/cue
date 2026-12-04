@@ -2,9 +2,39 @@ import type { Text } from './text'
 import { exact, parseWall } from './time'
 import type { ChangeEvent } from './types'
 
-type Fields = { what?: unknown; due?: unknown; status?: unknown }
+type Fields = { what?: unknown; due?: unknown; status?: unknown; kind?: unknown }
 const fields = (x: unknown): Fields => (typeof x === 'object' && x !== null ? (x as Fields) : {})
 const str = (x: unknown) => (typeof x === 'string' ? x : '')
+
+const IMPORTANT_PROJECT_KINDS = new Set([
+  'deadline_moved',
+  'deadline_added',
+  'deadline_removed',
+  'deadline_status_changed',
+  'project_added',
+  'project_removed',
+])
+
+const IMPORTANT_MOODLE_KINDS = new Set([
+  'file_added',
+  'file_replaced',
+  'announcement_new',
+  'announcement_edited',
+  'assignment_new',
+  'assignment_due_changed',
+])
+
+/** Prompt v1 listed exams as projects; v2 dropped them. Never confuse students with exam artifacts. */
+export function isExamArtifact(change: ChangeEvent): boolean {
+  if (change.kind !== 'project_removed' && change.kind !== 'project_added') return false
+  return fields(change.before).kind === 'exam' || fields(change.after).kind === 'exam' || /\(exam\)\s*$/i.test(change.summary)
+}
+
+/** High-signal changes worth surfacing on Home and project pages (excludes noisy AI rule rewordings). */
+export function isImportantChange(change: ChangeEvent): boolean {
+  if (isExamArtifact(change)) return false
+  return change.category === 'project' ? IMPORTANT_PROJECT_KINDS.has(change.kind) : IMPORTANT_MOODLE_KINDS.has(change.kind)
+}
 
 /** One change in plain words: what kind of change, and what it is about. `project` is the title of
  *  the project it belongs to, left out of the words because the page or line around it says it. */
