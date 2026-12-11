@@ -1,14 +1,11 @@
 import { type Page, test as base } from '@playwright/test'
-import { testChanges, testCourses, testStatus } from './fixtures'
+import { testFeed } from './fixtures'
 
-/** Answers the whole API with test data. Later `page.route` calls win over these. */
+/** Mocks GET /api/feed with fixture data so e2e tests never hit the network. */
 export async function fillApi(page: Page, date = new Date()) {
-  const data = { courses: testCourses, changes: testChanges, status: testStatus }
-  // Query strings too: the app asks for `changes?since=30d`.
-  for (const [name, make] of Object.entries(data)) await page.route(new RegExp(`/api/${name}(\\?.*)?$`), (r) => r.fulfill({ json: make(date) }))
+  await page.route(/\/api\/feed(\?.*)?$/, (route) => route.fulfill({ json: testFeed(date) }))
 }
 
-/** Every test starts with a full mocked API, never hitting the network or real data. */
 export const test = base.extend<{ api: void }>({
   api: [
     async ({ page }, use) => {
@@ -18,4 +15,5 @@ export const test = base.extend<{ api: void }>({
     { auto: true },
   ],
 })
+
 export { expect, type Page } from '@playwright/test'

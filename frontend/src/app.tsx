@@ -1,106 +1,82 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createBrowserRouter, Outlet, ScrollRestoration, useLocation } from 'react-router'
-import { RouterProvider } from 'react-router/dom'
-import { announcement, buildFeed, type Data, type Feed, isNew, isNewChange } from './feed'
-import { ChangesPage } from './changes'
-import { Home } from './home'
-import { ItemPage } from './item'
-import { ProjectsPage } from './projects-page'
-import { loadData } from './load'
-import { Start } from './start'
+import { ActionList } from './action-list'
+import { StaleBanner } from './banners'
+import { CourseList } from './course-list'
+import { Header } from './header'
+import { loadFeed } from './load'
+import { buildViewModel, getStaleInfo } from './model'
 import { Note } from './note'
-import { notify, useNotify } from './notify'
-import { readSaved, save } from './saved'
-import { AppContext, type AppState } from './state'
+import { readSavedFeed, saveFeed } from './saved'
+import { EmptyState, ErrorState, LoadingState } from './states'
 import { useStored } from './stored'
+import { type Lang, TextContext, texts } from './text'
 import { useDark } from './theme'
-import { type Lang, type Text, TextContext, texts } from './text'
-import { athensWall } from './time'
 
-const REFRESH = 5 * 60_000
-const NONE: string[] = []
-const NONE_IDS: number[] = []
+const REFRESH_MS = 5 * 60_000
 const browserLang: Lang = navigator.language.startsWith('el') ? 'el' : 'en'
 
-/** Tells the student about things that were not there at the last refresh. */
-function useAnnouncements(feed: Feed | null, now: number, t: Text, on: boolean, hiddenCourses: number[]) {
-  const known = useRef<Set<string> | null>(null)
-  useEffect(() => {
-    if (!feed) return
-    const before = known.current
-    // Everything ever seen, so a project that drops out for one bad run is not news when it returns.
-    known.current = new Set([...(before ?? []), ...feed.items.map((i) => i.id)])
-    if (!before || !on) return
-    for (const item of feed.items) {
-      if (before.has(item.id) || item.over) continue
-      if (hiddenCourses.includes(item.course.course.id)) continue
-      void notify(item.title, announcement(item, now, t), `/${item.section}/${item.id}`)
-    }
-  }, [feed, now, t, on, hiddenCourses])
-}
+type Screen =
+  | { kind: 'loading' }
+  | { kind: 'empty' }
+  | { kind: 'error' }
+  | { kind: 'ready'; feed: import('./types').Feed; offlineSavedAt: number | null }
 
 export function App() {
   const [lang, setLang] = useStored<Lang>('cue.lang', browserLang)
-  const [opened, setOpened] = useStored('cue.opened', NONE)
-  const [rawHiddenCourses, setHiddenCourses] = useStored<number[]>('cue.hiddenCourses', NONE_IDS)
-  const hiddenCourses = useMemo(
-    () => (Array.isArray(rawHiddenCourses) ? rawHiddenCourses.filter((id): id is number => typeof id === 'number') : NONE_IDS),
-    [rawHiddenCourses],
-  )
-  const [data, setData] = useState<Data | null>(null)
-  const [failed, setFailed] = useState(false)
-  const [savedAt, setSavedAt] = useState<number | null>(null)
-  const [date, setDate] = useState(() => new Date())
   const [dark] = useDark()
+  const [screen, setScreen] = useState<Screen>({ kind: 'loading' })
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const t = texts[lang]
 
-  const last = useRef<Data | null>(null)
-  // Loads can overlap, for example when a laptop wakes up. An older one never undoes a newer one.
   const started = useRef(0)
   const applied = useRef(0)
-  const load = useCallback(async () => {
+  const lastFeed = useRef<{ feed: import('./types').Feed; at: number } | null>(null)
+
+  const refresh = useCallback(async () => {
     const run = ++started.current
     try {
-      // The saved copy fills in for a list that fails, so one bad answer never empties it.
-      const fresh = await loadData(last.current ?? (await readSaved())?.data ?? null)
+      const result = await loadFeed()
       if (run < applied.current) return
       applied.current = run
-      last.current = fresh
-      setData(fresh)
-      setFailed(false)
-      setSavedAt(null)
-      void save(fresh)
+      if (result.status === 'empty' || result.feed.items.length === 0) {
+        lastFeed.current = null
+        setScreen({ kind: 'empty' })
+      } else {
+        lastFeed.current = { feed: result.feed, at: Date.now() }
+        setScreen({ kind: 'ready', feed: result.feed, offlineSavedAt: null })
+        void saveFeed(result.feed)
+      }
     } catch {
       if (run < applied.current) return
-      // Nothing on screen yet: show the copy from last time, and say so.
-      const saved = last.current ? null : await readSaved()
+      const fallback = lastFeed.current ?? (await readSavedFeed())
       if (run < applied.current) return
-      if (saved && !last.current) {
-        last.current = saved.data
-        setData(saved.data)
-        setSavedAt(saved.at)
+      applied.current = run
+      if (fallback && fallback.feed.items.length > 0) {
+        setScreen({ kind: 'ready', feed: fallback.feed, offlineSavedAt: fallback.at })
+      } else {
+        setScreen({ kind: 'error' })
       }
-      setFailed(true)
     }
-    setDate(new Date())
+    setNowMs(Date.now())
   }, [])
 
   useEffect(() => {
-    void load()
-    const refresh = setInterval(() => void load(), REFRESH)
-    const tick = setInterval(() => setDate(new Date()), 60_000)
+    const initial = setTimeout(() => void refresh(), 0)
+    const poll = setInterval(() => void refresh(), REFRESH_MS)
+    const tick = setInterval(() => setNowMs(Date.now()), 60_000)
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void load()
+      if (document.visibilityState === 'visible') void refresh()
     }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onVisible)
     return () => {
-      clearInterval(refresh)
+      clearTimeout(initial)
+      clearInterval(poll)
       clearInterval(tick)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onVisible)
     }
-  }, [load])
+  }, [refresh])
 
   useEffect(() => {
     document.documentElement.lang = lang
@@ -111,82 +87,47 @@ export function App() {
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#17181c' : '#ffffff')
   }, [dark])
 
-  const feed = useMemo(() => data && buildFeed(data, date), [data, date])
-  const now = athensWall(date)
-  useAnnouncements(feed, now, t, useNotify().on, hiddenCourses)
-
-  const markOpened = useCallback(
-    (id: string) => setOpened((ids) => (ids.includes(id) ? ids : [...ids, id])),
-    [setOpened],
-  )
-
-  const toggleCourse = useCallback(
-    (courseId: number) =>
-      setHiddenCourses((ids) => {
-        const list = Array.isArray(ids) ? ids : []
-        return list.includes(courseId) ? list.filter((id) => id !== courseId) : [...list, courseId]
-      }),
-    [setHiddenCourses],
-  )
-
-  const showAllCourses = useCallback(() => setHiddenCourses(() => NONE_IDS), [setHiddenCourses])
-
-  const state = useMemo<AppState>(
-    () => ({
-      feed,
-      failed,
-      savedAt,
-      retry: () => void load(),
-      now,
-      date,
-      isNew: (item) => isNew(item, opened, date),
-      isNewChange: (change) => isNewChange(change, opened, date),
-      markOpened,
-      hiddenCourses,
-      isCourseVisible: (courseId) => !hiddenCourses.includes(courseId),
-      toggleCourse,
-      showAllCourses,
-      toggleLang: () => setLang((l) => (l === 'el' ? 'en' : 'el')),
-    }),
-    [feed, failed, savedAt, load, now, opened, date, markOpened, hiddenCourses, toggleCourse, showAllCourses, setLang],
-  )
+  const readyFeed = screen.kind === 'ready' ? screen.feed : null
+  const vm = useMemo(() => (readyFeed ? buildViewModel(readyFeed, nowMs) : null), [readyFeed, nowMs])
+  const stale = useMemo(() => (readyFeed ? getStaleInfo(readyFeed, nowMs) : null), [readyFeed, nowMs])
 
   return (
     <TextContext value={t}>
-      <AppContext value={state}>
-        <RouterProvider router={router} />
-      </AppContext>
+      <div className="flex min-h-dvh flex-col bg-ground text-ink">
+        <Header lang={lang} onLangChange={(next) => setLang(() => next)} academicYear={readyFeed?.academic_year ?? null} />
+
+        {screen.kind === 'ready' && stale && (
+          <StaleBanner
+            stale={stale}
+            generatedAt={screen.feed.generated_at}
+            offlineSavedAt={screen.offlineSavedAt}
+            nowMs={nowMs}
+          />
+        )}
+
+        <main id="main" className="flex-1">
+          {screen.kind === 'loading' && <LoadingState />}
+          {screen.kind === 'empty' && <EmptyState />}
+          {screen.kind === 'error' && <ErrorState onRetry={() => void refresh()} />}
+          {screen.kind === 'ready' && vm && stale && (
+            <>
+              <ActionList
+                items={vm.needsAction}
+                counts={vm.counts}
+                generatedAt={screen.feed.generated_at}
+                stale={stale.stale}
+                nowMs={nowMs}
+              />
+              <CourseList courses={vm.courses} />
+            </>
+          )}
+        </main>
+
+        <footer className="page-gutter border-t border-line py-6 text-base text-soft">
+          <p className="max-w-[65ch]">{t.footerNote}</p>
+        </footer>
+        <Note />
+      </div>
     </TextContext>
   )
 }
-
-/** After moving to another page, start reading it from the top. */
-function Root() {
-  const { pathname } = useLocation()
-  const last = useRef(pathname)
-  useEffect(() => {
-    if (last.current === pathname) return
-    last.current = pathname
-    document.querySelector('main')?.focus({ preventScroll: true })
-  }, [pathname])
-  return (
-    <>
-      <Outlet />
-      <Note />
-      <ScrollRestoration />
-    </>
-  )
-}
-
-const router = createBrowserRouter([
-  {
-    element: <Root />,
-    children: [
-      { path: '/projects', element: <ProjectsPage /> },
-      { path: '/projects/:id', element: <ItemPage /> },
-      { path: '/changes', element: <ChangesPage /> },
-      { path: '/', element: <Start /> },
-      { path: '*', element: <Home /> },
-    ],
-  },
-])

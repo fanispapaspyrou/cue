@@ -1,29 +1,34 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { loadData, readChange } from './load'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { loadFeed } from './load'
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
+afterEach(() => vi.unstubAllGlobals())
 
-it('refuses a change that cannot be shown', () => {
-  for (const bad of [null, 'x', 3, {}, { id: 'a', kind: 'k' }, { id: 'a', kind: 'k', detected: 'soon' }]) expect(readChange(bad)).toBeNull()
-})
+describe('loadFeed', () => {
+  it('returns ok with a valid feed', async () => {
+    const sample = {
+      schema_version: 1,
+      generated_at: '2026-12-12T09:00:00+02:00',
+      academic_year: '2026-2027',
+      source_status: { state: 'ok', last_successful_moodle_check: '2026-12-12T09:00:00+02:00' },
+      items: [],
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(sample)))
+    expect(await loadFeed()).toEqual({ status: 'ok', feed: sample })
+  })
 
-it('asks for courses, changes and status, and keeps old changes when that list fails', async () => {
-  const seen: string[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: string | URL | Request) => {
-      const url = String(input)
-      seen.push(url)
-      if (url.endsWith('/api/status')) return Response.json({ last_check: null, last_attempt: null, last_result: null })
-      if (url.includes('/api/changes')) return new Response('', { status: 500 })
-      return Response.json([])
-    }),
-  )
-  const old = { id: 'c1', detected: '2026-12-01T10:00:00+02:00', category: 'raw' as const, kind: 'file_added', title: '', summary: '', source: { source_id: '', title: '', url: '' }, before: null, after: null, course: { id: 1, shortname: 'x' } }
-  const data = await loadData({ courses: [], changes: [old], status: null, problems: [] })
-  expect(seen.toSorted()).toEqual(['/api/changes?since=30d', '/api/courses', '/api/status'])
-  expect(data.changes).toEqual([old])
-  expect(data.problems).toEqual(['changes'])
+  it('returns empty on 404 or non-JSON static fallback', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"no feed yet"}', { status: 404, headers: { 'content-type': 'application/json' } })))
+    expect(await loadFeed()).toEqual({ status: 'empty' })
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } })))
+    expect(await loadFeed()).toEqual({ status: 'empty' })
+  })
+
+  it('throws on 500 or malformed JSON shape', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('oops', { status: 500 })))
+    await expect(loadFeed()).rejects.toThrow(/500/)
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ hello: 'world' })))
+    await expect(loadFeed()).rejects.toThrow(/unexpected feed shape/)
+  })
 })

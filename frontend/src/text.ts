@@ -1,302 +1,196 @@
-import { createContext, use } from 'react'
+import { createContext, useContext } from 'react'
 
-const en = {
-  locale: 'en-GB',
-  otherLanguage: 'Ελληνικά',
-  projects: 'Projects',
-  nothing: {
-    projects: 'Nothing to hand in.',
-  },
-  notConnected: "Your courses aren't connected yet.",
-  today: 'Today',
-  tomorrow: 'Tomorrow',
-  days: (n: number) => `${n} days`,
-  noDate: 'No fixed date',
-  readAt: (when: string) => `Projects last read ${when}`,
-  over: 'Over',
-  isNew: 'New',
-  thisWeek: 'This week',
-  nextWeek: 'Next week',
-  thisMonth: 'Later this month',
-  all: 'All',
-  seeAll: { projects: 'All projects' },
-  home: 'Home',
-  mainMenu: 'Main',
-  found: (n: number) => (n === 1 ? '1 result' : `${n} results`),
-  past: (n: number) => `Already over (${n})`,
-  loading: 'Loading',
-  loadFailed: "Couldn't load your projects.",
-  retry: 'Try again',
-  stale: "Couldn't refresh. This may be out of date.",
-  saved: (when: string) => `No connection. This is from ${when}.`,
-  notify: 'Notifications',
-  bell: {
-    on: "On. You'll hear about new things while cue is open.",
-    off: 'Notifications are off.',
-    blocked: "Your browser is blocking notifications. Allow them for cue in its settings.",
-    iphone: 'On iPhone and iPad, download cue first. Then open it and press the bell.',
-    unsupported: "This browser can't show notifications.",
-  },
-  install: 'Download now',
-  landing: {
-    title: 'Everything you have to do, soonest first.',
-    what: 'Your course projects, deadlines and announcements from Moodle, on one page.',
-    download: 'Download the app',
-    browser: 'Continue in browser',
-  },
-  installBy: {
-    iphone: 'Press Share, then "Add to Home Screen".',
-    mac: 'In the menu bar, press File, then "Add to Dock".',
-    firefox: 'Firefox may not install apps. Open cue in Chrome, Edge or Safari.',
-    menu: 'Open the browser menu and press "Install" or "Add to Home screen".',
-  },
-  incomplete: (course: string) => `${course} couldn't be read fully. Check it on Moodle.`,
-  gone: "This isn't here any more.",
-  deadlines: 'Deadlines',
-  obligation: {
-    required: 'Required',
-    optional: 'Optional',
-    unclear: 'Requirement unclear',
-  } as Record<'required' | 'optional' | 'unclear', string>,
-  workModeLabel: 'Work',
-  workMode: { group: 'Group', individual: 'Individual', either: 'Group or individual', unclear: '' } as Record<
-    'group' | 'individual' | 'either' | 'unclear',
-    string
-  >,
-  proofHeading: 'Where the course says so',
-  sourcesOnMoodle: 'Sources on Moodle',
-  sourceRoles: { brief: 'Brief', supporting: 'Mentions it' } as Record<'brief' | 'supporting', string>,
-  sourceKinds: {
-    file: 'File',
-    post: 'Announcement',
-    page: 'Course page',
-    link: 'Linked page',
-  } as Record<'file' | 'post' | 'page' | 'link', string>,
-  copyForAi: 'Copy for AI',
-  copiedForAi: 'Copied',
-  copyWhatLinks: 'What cue knows and the links to the sources on Moodle. Moodle asks you to sign in to open them.',
-  copiedLinksToast: 'Copied links only (no course text on this server).',
-  copyFailed: "Couldn't copy. Download the .md file instead.",
-  downloadMd: 'Download .md',
-  linksOnlyPrompt:
-    'The Moodle links below require a student login, so you cannot open them directly. I will upload or paste the source files next — once I do, list exactly what I must hand in, every deadline, and the team and submission rules, and flag any conflicts or past-year material.',
-  courseLabel: 'Course',
-  statusLabel: 'Status',
-  // course filter & coverage
-  myCourses: 'My courses',
-  showAllCourses: 'Show all courses',
-  coursesHidden: (shown: number, total: number) => `Showing ${shown} of ${total} courses`,
-  editCourses: 'Edit',
-  allCoursesHidden: 'All courses are hidden.',
-  noProjectCourses: 'No project to hand in',
-  noProjectCourseNote: 'Checked on Moodle — no hand-in work found.',
-  noProjectInline: (names: string) => `No project to hand in: ${names}`,
-  moreMoodleUpdates: (n: number) => (n === 1 ? '1 more update on Moodle this week' : `${n} more updates on Moodle this week`),
-  status: { confirmed: '', tentative: 'may change', changed: 'changed', unknown: 'not confirmed' },
-  unverified: 'check the original',
-  quoteNotFound: 'This quote was not found in the source. Check the original.',
-  noSource: 'no source',
-  page: (n: number) => `p. ${n}`,
-  announcement: 'announcement',
-  assignment: 'assignment',
-  coursePage: 'course page',
-  openOriginal: 'Open on Moodle',
-  join: 'Join',
-  darkMode: 'Dark mode',
-  next: 'Next month',
-  deadline: 'Deadline',
-  // change log
-  changes: 'What changed',
-  changedThisWeek: 'Changed this week',
-  allChanges: 'All changes',
-  moodleUpdates: (n: number) => (n === 1 ? '1 update on Moodle this week' : `${n} updates on Moodle this week`),
-  noChanges: 'Nothing changed in the last 30 days.',
-  onMoodle: 'On Moodle',
-  inProjects: 'In your projects',
-  statusWord: { confirmed: 'confirmed', tentative: 'may change', changed: 'changed', unknown: 'not confirmed' },
-  kinds: {
-    project_added: 'New project',
-    project_removed: 'Project gone',
-    deadline_added: 'New deadline',
-    deadline_moved: 'Deadline moved',
-    deadline_removed: 'Deadline gone',
-    deadline_status_changed: 'Deadline',
-    deliverable_added: 'New to hand in',
-    deliverable_removed: 'No longer to hand in',
-    rule_added: 'New rule',
-    rule_removed: 'Rule gone',
-    file_added: 'New file',
-    file_replaced: 'File replaced',
-    file_removed: 'File removed',
-    announcement_new: 'New announcement',
-    announcement_edited: 'Announcement edited',
-    announcement_reply: 'New reply',
-    announcement_removed: 'Announcement removed',
-    activity_added: 'New on the course page',
-    activity_removed: 'Removed from the course page',
-    activity_renamed: 'Renamed',
-    activity_hidden: 'Hidden',
-    activity_shown: 'Shown again',
-    section_description_changed: 'Section text changed',
-    activity_description_changed: 'Description changed',
-    assignment_new: 'New assignment',
-    assignment_due_changed: 'Assignment due date changed',
-    calendar_event_new: 'New in the calendar',
-  } as Record<string, string>,
-  // freshness
-  checkedAgo: (ago: string) => `Moodle checked ${ago}`,
-  checkOld: (ago: string) => `Moodle was last checked ${ago}. Dates may be out of date.`,
-  neverChecked: "Moodle hasn't been checked yet. Dates may be out of date.",
-  checkFailed: (ago: string) => `Checking Moodle failed ${ago}. Dates may be out of date.`,
+export type Lang = 'el' | 'en'
+
+export interface Text {
+  lang: Lang
+  locale: string
+  skipToContent: string
+  academicYear: (year: string) => string
+  darkMode: string
+  install: string
+  installHow: Record<'iphone' | 'mac' | 'firefox' | 'menu', string>
+  languageToggle: string
+  updatedAgo: (ago: string) => string
+  updatedExact: (exact: string) => string
+  staleTitle: string
+  staleOver24h: (ago: string) => string
+  staleUnknownTime: string
+  stalePartial: string
+  staleFailed: string
+  offlineBanner: (exact: string) => string
+  needsActionHeading: string
+  needsActionSub: string
+  nothingUrgent: string
+  noMatchingItems: string
+  byCourseHeading: string
+  allCourses: string
+  filterByType: string
+  filterAll: string
+  filterDeliverables: string
+  filterAnnouncements: string
+  deadlinePrefix: string
+  kindLabel: Record<'announcement' | 'project' | 'deadline', string>
+  required: string
+  optional: string
+  actionNeeded: string
+  noFixedDate: string
+  dueToday: string
+  dueTomorrow: string
+  dueInDays: (days: number) => string
+  passedToday: string
+  passedDaysAgo: (days: number) => string
+  unconfirmedBadge: string
+  unconfirmedHint: string
+  evidencePage: (page: number) => string
+  openMoodle: string
+  showMore: (count: number) => string
+  showLess: string
+  attachments: string
+  statDeadlines: (n: number) => string
+  statProjects: (n: number) => string
+  statCourses: (n: number) => string
+  loadingLabel: string
+  emptyTitle: string
+  emptyBody: string
+  errorTitle: string
+  errorBody: string
+  retry: string
+  footerNote: string
 }
 
-const el: typeof en = {
-  locale: 'el-GR',
-  otherLanguage: 'English',
-  projects: 'Εργασίες',
-  nothing: {
-    projects: 'Δεν έχεις κάτι να παραδώσεις.',
-  },
-  notConnected: 'Τα μαθήματά σου δεν έχουν συνδεθεί ακόμα.',
-  today: 'Σήμερα',
-  tomorrow: 'Αύριο',
-  days: (n) => `${n} μέρες`,
-  noDate: 'Χωρίς ακριβή μέρα',
-  readAt: (when) => `Οι εργασίες διαβάστηκαν ${when}`,
-  over: 'Έληξε',
-  isNew: 'Νέο',
-  thisWeek: 'Αυτή την εβδομάδα',
-  nextWeek: 'Την επόμενη εβδομάδα',
-  thisMonth: 'Αργότερα αυτόν τον μήνα',
-  all: 'Όλα',
-  seeAll: { projects: 'Όλες οι εργασίες' },
-  home: 'Αρχική',
-  mainMenu: 'Κύριο μενού',
-  found: (n) => (n === 1 ? '1 αποτέλεσμα' : `${n} αποτελέσματα`),
-  past: (n) => `Έχουν λήξει (${n})`,
-  loading: 'Φόρτωση',
-  loadFailed: 'Δεν φορτώθηκαν οι εργασίες σου.',
-  retry: 'Δοκίμασε ξανά',
-  stale: 'Δεν έγινε ανανέωση. Ίσως κάτι έχει αλλάξει.',
-  saved: (when) => `Χωρίς σύνδεση. Αυτά είναι από ${when}.`,
-  notify: 'Ειδοποιήσεις',
-  bell: {
-    on: 'Ενεργές. Θα μαθαίνεις τα νέα όσο το cue είναι ανοιχτό.',
-    off: 'Οι ειδοποιήσεις είναι κλειστές.',
-    blocked: 'Ο browser μπλοκάρει τις ειδοποιήσεις. Επίτρεψέ τες για το cue στις ρυθμίσεις του.',
-    iphone: 'Σε iPhone και iPad, κατέβασε πρώτα το cue. Μετά άνοιξέ το και πάτα το καμπανάκι.',
-    unsupported: 'Αυτός ο browser δεν δείχνει ειδοποιήσεις.',
-  },
-  install: 'Κατέβασέ το',
-  landing: {
-    title: 'Όλα όσα έχεις να κάνεις, με τη σειρά τους.',
-    what: 'Εργασίες, προθεσμίες και ανακοινώσεις των μαθημάτων σου από το Moodle, σε μία σελίδα.',
-    download: 'Κατέβασε την εφαρμογή',
-    browser: 'Συνέχισε στον browser',
-  },
-  installBy: {
-    iphone: 'Πάτα Κοινή χρήση και μετά «Προσθήκη στην οθόνη Αφετηρίας».',
-    mac: 'Στη γραμμή μενού, πάτα Αρχείο και μετά «Προσθήκη στο Dock».',
-    firefox: 'Ο Firefox ίσως δεν εγκαθιστά εφαρμογές. Άνοιξε το cue σε Chrome, Edge ή Safari.',
-    menu: 'Άνοιξε το μενού του browser και πάτα «Εγκατάσταση» ή «Προσθήκη στην αρχική οθόνη».',
-  },
-  incomplete: (course) => `Το μάθημα ${course} δεν διαβάστηκε ολόκληρο. Δες το στο Moodle.`,
-  gone: 'Αυτό δεν υπάρχει πια.',
-  deadlines: 'Προθεσμίες',
-  obligation: {
+export const texts: Record<Lang, Text> = {
+  el: {
+    lang: 'el',
+    locale: 'el-GR',
+    skipToContent: 'Μετάβαση στο περιεχόμενο',
+    academicYear: (y) => `Ακαδ. έτος ${y}`,
+    darkMode: 'Σκούρο θέμα',
+    install: 'Εγκατάσταση',
+    installHow: {
+      iphone: 'Στο Safari, πάτα Κοινή χρήση και μετά «Προσθήκη στην οθόνη Αφετηρίας».',
+      mac: 'Στο Safari, επίλεξε Αρχείο → Προσθήκη στο Dock.',
+      firefox: 'Ο Firefox δεν υποστηρίζει εγκατάσταση εφαρμογής — αποθήκευσε τη σελίδα στους σελιδοδείκτες.',
+      menu: 'Χρησιμοποίησε το μενού του browser για εγκατάσταση ή προσθήκη στην αρχική οθόνη.',
+    },
+    languageToggle: 'Εναλλαγή γλώσσας περιλήψεων',
+    updatedAgo: (ago) => `Ενημέρωση ${ago}`,
+    updatedExact: (exact) => `Τελευταία ενημέρωση: ${exact} (Αθήνα)`,
+    staleTitle: 'Παλαιά ή ελλιπή δεδομένα',
+    staleOver24h: (ago) => `Η ροή ενημερώθηκε ${ago} (πάνω από 24 ώρες). Έλεγξε το Moodle για νεότερες αλλαγές.`,
+    staleUnknownTime: 'Δεν ήταν δυνατή η ανάγνωση της ώρας ενημέρωσης. Έλεγξε το Moodle για νεότερες αλλαγές.',
+    stalePartial: 'Ο τελευταίος έλεγχος του Moodle ήταν μερικός — κάποια μαθήματα ίσως δεν ενημερώθηκαν.',
+    staleFailed: 'Ο τελευταίος έλεγχος του Moodle απέτυχε. Εμφανίζεται το τελευταίο έγκυρο αντίγραφο.',
+    offlineBanner: (exact) => `Χωρίς σύνδεση — βλέπεις το αποθηκευμένο αντίγραφο (${exact}).`,
+    needsActionHeading: 'Χρειάζονται ενέργεια',
+    needsActionSub: 'Προθεσμίες, ενεργές εργασίες και πρόσφατες ανακοινώσεις που ζητούν κάτι από εσένα.',
+    nothingUrgent: 'Καμία επείγουσα προθεσμία αυτή τη στιγμή.',
+    noMatchingItems: 'Δεν βρέθηκαν στοιχεία για αυτό το φίλτρο.',
+    byCourseHeading: 'Ανά μάθημα',
+    allCourses: 'Όλα τα μαθήματα',
+    filterByType: 'Φίλτρο ανά τύπο',
+    filterAll: 'Όλα',
+    filterDeliverables: 'Εργασίες & Προθεσμίες',
+    filterAnnouncements: 'Ανακοινώσεις',
+    deadlinePrefix: 'Προθεσμία',
+    kindLabel: {
+      announcement: 'Ανακοίνωση',
+      project: 'Εργασία',
+      deadline: 'Προθεσμία',
+    },
     required: 'Υποχρεωτική',
     optional: 'Προαιρετική',
-    unclear: 'Ασαφές αν είναι υποχρεωτική',
+    actionNeeded: 'Ενέργεια',
+    noFixedDate: 'Χωρίς σταθερή ημερομηνία',
+    dueToday: 'Σήμερα',
+    dueTomorrow: 'Αύριο',
+    dueInDays: (d) => `Σε ${d} ημέρες`,
+    passedToday: 'Έληξε σήμερα',
+    passedDaysAgo: (d) => (d === 1 ? 'Έληξε χθες' : `Έληξε πριν ${d} ημέρες`),
+    unconfirmedBadge: 'Ανεπιβεβαίωτη ημερομηνία — έλεγξε την πηγή',
+    unconfirmedHint: 'Διαβάστηκε από κείμενο ή PDF, όχι από πεδίο προθεσμίας του Moodle.',
+    evidencePage: (p) => `σελ. ${p}`,
+    openMoodle: 'Moodle',
+    showMore: (n) => `Εμφάνιση ακόμη ${n}`,
+    showLess: 'Λιγότερα',
+    attachments: 'Συνημμένα',
+    statDeadlines: (n) => (n === 1 ? '1 προθεσμία' : `${n} προθεσμίες`),
+    statProjects: (n) => (n === 1 ? '1 εργασία' : `${n} εργασίες`),
+    statCourses: (n) => (n === 1 ? '1 μάθημα' : `${n} μαθήματα`),
+    loadingLabel: 'Φόρτωση ροής μαθημάτων…',
+    emptyTitle: 'Δεν υπάρχει ακόμη ροή μαθημάτων',
+    emptyBody: 'Μόλις ολοκληρωθεί ο επόμενος συγχρονισμός από το Moodle, οι ανακοινώσεις και οι εργασίες θα εμφανιστούν εδώ.',
+    errorTitle: 'Δεν ήταν δυνατή η φόρτωση της ροής',
+    errorBody: 'Έλεγξε τη σύνδεσή σου και δοκίμασε ξανά. Αν χρειάζεσαι κάτι άμεσα, άνοιξε το Moodle.',
+    retry: 'Δοκίμασε ξανά',
+    footerNote: 'Μόνο περιλήψεις και σύνδεσμοι προς edu.dmst.aueb.gr. Πάντα να επιβεβαιώνεις τις προθεσμίες στην πηγή.',
   },
-  workModeLabel: 'Εργασία',
-  workMode: { group: 'Ομαδική', individual: 'Ατομική', either: 'Ομαδική ή ατομική', unclear: '' },
-  proofHeading: 'Πού το λέει το μάθημα',
-  sourcesOnMoodle: 'Πηγές στο Moodle',
-  sourceRoles: { brief: 'Εκφώνηση', supporting: 'Την αναφέρει' },
-  sourceKinds: {
-    file: 'Αρχείο',
-    post: 'Ανακοίνωση',
-    page: 'Σελίδα μαθήματος',
-    link: 'Σελίδα',
+  en: {
+    lang: 'en',
+    locale: 'en-GB',
+    skipToContent: 'Skip to content',
+    academicYear: (y) => `Academic year ${y}`,
+    darkMode: 'Dark mode',
+    install: 'Install',
+    installHow: {
+      iphone: 'In Safari, tap Share then “Add to Home Screen”.',
+      mac: 'In Safari, choose File → Add to Dock.',
+      firefox: 'Firefox does not support installing web apps — bookmark this page instead.',
+      menu: 'Use your browser menu to install or add cue to your home screen.',
+    },
+    languageToggle: 'Switch summary language',
+    updatedAgo: (ago) => `Updated ${ago}`,
+    updatedExact: (exact) => `Last updated: ${exact} (Athens)`,
+    staleTitle: 'Feed may be out of date',
+    staleOver24h: (ago) => `This feed was generated ${ago} (over 24 hours ago). Check Moodle for newer updates.`,
+    staleUnknownTime: 'Could not read when this feed was generated. Check Moodle for newer updates.',
+    stalePartial: 'The last Moodle check was partial — some courses may not have updated.',
+    staleFailed: 'The last Moodle check failed. Showing the last good copy.',
+    offlineBanner: (exact) => `Offline — showing your saved copy (${exact}).`,
+    needsActionHeading: 'Needs action',
+    needsActionSub: 'Upcoming deadlines, active projects, and recent announcements asking you to do something.',
+    nothingUrgent: 'Nothing urgent right now.',
+    noMatchingItems: 'No items match this filter.',
+    byCourseHeading: 'By course',
+    allCourses: 'All courses',
+    filterByType: 'Filter by type',
+    filterAll: 'All',
+    filterDeliverables: 'Projects & Deadlines',
+    filterAnnouncements: 'Announcements',
+    deadlinePrefix: 'Due',
+    kindLabel: {
+      announcement: 'Announcement',
+      project: 'Project',
+      deadline: 'Deadline',
+    },
+    required: 'Required',
+    optional: 'Optional',
+    actionNeeded: 'Action',
+    noFixedDate: 'No fixed date yet',
+    dueToday: 'Today',
+    dueTomorrow: 'Tomorrow',
+    dueInDays: (d) => `In ${d} days`,
+    passedToday: 'Passed today',
+    passedDaysAgo: (d) => (d === 1 ? 'Passed yesterday' : `Passed ${d} days ago`),
+    unconfirmedBadge: 'Unconfirmed date — check source',
+    unconfirmedHint: 'Inferred from text or a PDF rather than a Moodle deadline field.',
+    evidencePage: (p) => `p. ${p}`,
+    openMoodle: 'Moodle',
+    showMore: (n) => `Show ${n} more`,
+    showLess: 'Show less',
+    attachments: 'Attachments',
+    statDeadlines: (n) => (n === 1 ? '1 deadline' : `${n} deadlines`),
+    statProjects: (n) => (n === 1 ? '1 project' : `${n} projects`),
+    statCourses: (n) => (n === 1 ? '1 course' : `${n} courses`),
+    loadingLabel: 'Loading course feed…',
+    emptyTitle: 'No course feed yet',
+    emptyBody: 'Once the next Moodle sync finishes, announcements, projects and deadlines will appear here.',
+    errorTitle: 'Could not load the feed',
+    errorBody: 'Check your connection and try again, or open Moodle directly if you need something right away.',
+    retry: 'Try again',
+    footerNote: 'Summaries and links to edu.dmst.aueb.gr only. Always verify deadlines at the source.',
   },
-  copyForAi: 'Αντιγραφή για AI',
-  copiedForAi: 'Αντιγράφηκε',
-  copyWhatLinks: 'Ό,τι ξέρει το cue και τα links για τις πηγές στο Moodle. Για να τις ανοίξεις, το Moodle θα σου ζητήσει σύνδεση.',
-  copiedLinksToast: 'Αντιγράφηκαν μόνο links (δεν υπάρχει κείμενο σε αυτόν τον server).',
-  copyFailed: 'Δεν έγινε αντιγραφή. Κατέβασε το αρχείο .md.',
-  downloadMd: 'Λήψη .md',
-  linksOnlyPrompt:
-    'Τα παρακάτω links του Moodle θέλουν σύνδεση, οπότε δεν μπορείς να τα ανοίξεις απευθείας. Θα σου ανεβάσω ή θα σου επικολλήσω τα αρχεία αμέσως μετά — μόλις τα δεις, γράψε ακριβώς τι πρέπει να παραδώσω, κάθε προθεσμία και τους κανόνες για ομάδες και υποβολή, και επισήμανε τυχόν αντιφάσεις ή υλικό προηγούμενης χρονιάς.',
-  courseLabel: 'Μάθημα',
-  statusLabel: 'Κατάσταση',
-  myCourses: 'Τα μαθήματά μου',
-  showAllCourses: 'Εμφάνιση όλων των μαθημάτων',
-  coursesHidden: (shown, total) => `Εμφάνιση ${shown} από ${total} μαθήματα`,
-  editCourses: 'Αλλαγή',
-  allCoursesHidden: 'Έχεις κρύψει όλα τα μαθήματα.',
-  noProjectCourses: 'Χωρίς εργασία για παράδοση',
-  noProjectCourseNote: 'Ελέγχθηκε στο Moodle — δεν βρέθηκε εργασία για παράδοση.',
-  noProjectInline: (names) => `Χωρίς εργασία: ${names}`,
-  moreMoodleUpdates: (n) => (n === 1 ? '1 ακόμα ενημέρωση στο Moodle αυτή την εβδομάδα' : `${n} ακόμα ενημερώσεις στο Moodle αυτή την εβδομάδα`),
-  status: { confirmed: '', tentative: 'ίσως αλλάξει', changed: 'άλλαξε', unknown: 'ανεπιβεβαίωτο' },
-  unverified: 'δες το πρωτότυπο',
-  quoteNotFound: 'Το απόσπασμα δεν βρέθηκε στην πηγή. Δες το πρωτότυπο.',
-  noSource: 'χωρίς πηγή',
-  page: (n) => `σελ. ${n}`,
-  announcement: 'ανακοίνωση',
-  assignment: 'ανάθεση',
-  coursePage: 'σελίδα μαθήματος',
-  openOriginal: 'Άνοιγμα στο Moodle',
-  join: 'Μπες',
-  darkMode: 'Σκοτεινό θέμα',
-  next: 'Επόμενος μήνας',
-  deadline: 'Προθεσμία',
-  changes: 'Τι άλλαξε',
-  changedThisWeek: 'Άλλαξαν αυτή την εβδομάδα',
-  allChanges: 'Όλες οι αλλαγές',
-  moodleUpdates: (n) => (n === 1 ? '1 ενημέρωση στο Moodle αυτή την εβδομάδα' : `${n} ενημερώσεις στο Moodle αυτή την εβδομάδα`),
-  noChanges: 'Τίποτα δεν άλλαξε τις τελευταίες 30 μέρες.',
-  onMoodle: 'Στο Moodle',
-  inProjects: 'Στις εργασίες σου',
-  statusWord: { confirmed: 'επιβεβαιωμένο', tentative: 'ίσως αλλάξει', changed: 'άλλαξε', unknown: 'ανεπιβεβαίωτο' },
-  kinds: {
-    project_added: 'Νέα εργασία',
-    project_removed: 'Η εργασία αφαιρέθηκε',
-    deadline_added: 'Νέα προθεσμία',
-    deadline_moved: 'Η προθεσμία άλλαξε',
-    deadline_removed: 'Η προθεσμία αφαιρέθηκε',
-    deadline_status_changed: 'Προθεσμία',
-    deliverable_added: 'Νέο παραδοτέο',
-    deliverable_removed: 'Δεν παραδίδεται πια',
-    rule_added: 'Νέος κανόνας',
-    rule_removed: 'Ο κανόνας αφαιρέθηκε',
-    file_added: 'Νέο αρχείο',
-    file_replaced: 'Το αρχείο άλλαξε',
-    file_removed: 'Το αρχείο αφαιρέθηκε',
-    announcement_new: 'Νέα ανακοίνωση',
-    announcement_edited: 'Η ανακοίνωση άλλαξε',
-    announcement_reply: 'Νέα απάντηση',
-    announcement_removed: 'Η ανακοίνωση αφαιρέθηκε',
-    activity_added: 'Νέο στη σελίδα του μαθήματος',
-    activity_removed: 'Αφαιρέθηκε από τη σελίδα του μαθήματος',
-    activity_renamed: 'Μετονομάστηκε',
-    activity_hidden: 'Κρύφτηκε',
-    activity_shown: 'Εμφανίστηκε ξανά',
-    section_description_changed: 'Άλλαξε το κείμενο ενότητας',
-    activity_description_changed: 'Άλλαξε η περιγραφή',
-    assignment_new: 'Νέα ανάθεση',
-    assignment_due_changed: 'Άλλαξε η προθεσμία της ανάθεσης',
-    calendar_event_new: 'Νέο στο ημερολόγιο',
-  },
-  checkedAgo: (ago) => `Έλεγχος Moodle ${ago}`,
-  checkOld: (ago) => `Ο τελευταίος έλεγχος του Moodle ήταν ${ago}. Οι ημερομηνίες ίσως έχουν αλλάξει.`,
-  neverChecked: 'Το Moodle δεν έχει ελεγχθεί ακόμα. Οι ημερομηνίες ίσως έχουν αλλάξει.',
-  checkFailed: (ago) => `Ο έλεγχος του Moodle απέτυχε ${ago}. Οι ημερομηνίες ίσως έχουν αλλάξει.`,
 }
 
-export type Text = typeof en
-export type Lang = 'en' | 'el'
-export const texts: Record<Lang, Text> = { en, el }
-
-export const TextContext = createContext<Text>(en)
-export const useText = () => use(TextContext)
+export const TextContext = createContext<Text>(texts.el)
+export const useText = () => useContext(TextContext)

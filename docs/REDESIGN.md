@@ -147,12 +147,9 @@ milestone), `scripts/check.sh` green and the `reviewer` subagent run before each
   `frontend/server/feed.test.ts` (Blob mocked). Dependencies added: `@vercel/blob`, `ajv`,
   `ajv-formats`. Change from the plan: a newer feed with the same items still updates
   `feed.json` (`refreshed`), or the page would turn stale while Muse is fine.
-- Waiting on the user: set `CUE_FEED_SECRET` in Vercel (production and preview), same value later in Muse.
-- Open from M2: deploy a preview and test it live (the function imports
-  `../../schema/feed.schema.json` from outside the service root, unverified on Vercel). Preview and
-  `*.vercel.app` URLs have Vercel Authentication on, which will block Muse until M4 adds a bypass or
-  turns it off for production.
-- Next step: **M3** (UI on the feed).
+- **M3 done** (2026-12-12): Rebuilt the frontend on `GET /api/feed` (`schema_version: 1`) as one calm, scannable page (`Needs action` + `By course` with sticky desktop filter rail, EL/EN summary toggle, signature date tiles, unconfirmed inferred-deadline quote/page callout, >24h / non-`ok` stale banner, empty/error/offline states, tokens-only CSS). Replaced legacy multi-page views and updated unit + Playwright e2e tests; verified with `scripts/check.sh`, `npm run e2e`, and `ui-check.mjs` across 390/768/1440 viewports.
+- **M4 shadow run in progress** (2026-12-11/12): Fixed `vercel.json` to expose `frontend/api/feed.ts` as a `feed` service; Muse POSTed its 36-item shadow feed (`200 {"result": "stored", "items": 36}`). Scored against `data/eval_labels.json`: 3/3 KEEP matched, 9/9 DROP avoided, 0 false positives, 0 personal data found in manual read.
+- Next step: push M3 to `feat/redesign` to verify the new UI live on Preview against Muse's stored 36-item shadow feed, then **M5** (point Muse at production).
 
 **Moodle token**
 - The token in the repo root `.env` (the only `.env`; `backend/.env` does not exist) was revoked:
