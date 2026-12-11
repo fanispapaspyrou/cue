@@ -5,7 +5,7 @@ test.use({ serviceWorkers: 'allow' })
 test('opens offline with the saved feed and shows the offline banner', async ({ page, context, browserName }) => {
   test.skip(browserName !== 'chromium', 'Playwright offline service-worker routing is Chromium-only')
   await page.goto('/')
-  await expect(page.getByRole('heading', { level: 1, name: 'Needs action' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
   await page.evaluate(() => navigator.serviceWorker.ready)
   await expect.poll(() => page.evaluate(async () => !!(await caches.match('/saved-feed')))).toBe(true)
 

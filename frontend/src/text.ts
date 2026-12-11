@@ -11,6 +11,20 @@ export interface Text {
   install: string
   installHow: Record<'iphone' | 'mac' | 'firefox' | 'menu', string>
   languageToggle: string
+  navWorkspace: string
+  navCoursesLabel: string
+  overviewLabel: string
+  overviewHeading: string
+  overviewSub: string
+  deliverablesHeading: string
+  latestAnnouncementsHeading: string
+  noDeliverables: string
+  noAnnouncements: string
+  noMatchingItems: string
+  courseFilterLabel: string
+  filterAll: string
+  filterDeliverables: string
+  filterAnnouncements: string
   updatedAgo: (ago: string) => string
   updatedExact: (exact: string) => string
   staleTitle: string
@@ -19,17 +33,6 @@ export interface Text {
   stalePartial: string
   staleFailed: string
   offlineBanner: (exact: string) => string
-  needsActionHeading: string
-  needsActionSub: string
-  nothingUrgent: string
-  noMatchingItems: string
-  byCourseHeading: string
-  allCourses: string
-  filterByType: string
-  filterAll: string
-  filterDeliverables: string
-  filterAnnouncements: string
-  deadlinePrefix: string
   kindLabel: Record<'announcement' | 'project' | 'deadline', string>
   required: string
   optional: string
@@ -44,12 +47,9 @@ export interface Text {
   unconfirmedHint: string
   evidencePage: (page: number) => string
   openMoodle: string
-  showMore: (count: number) => string
-  showLess: string
   attachments: string
-  statDeadlines: (n: number) => string
-  statProjects: (n: number) => string
-  statCourses: (n: number) => string
+  statDeliverables: (n: number) => string
+  statAnnouncements: (n: number) => string
   loadingLabel: string
   emptyTitle: string
   emptyBody: string
@@ -64,7 +64,7 @@ export const texts: Record<Lang, Text> = {
     lang: 'el',
     locale: 'el-GR',
     skipToContent: 'Μετάβαση στο περιεχόμενο',
-    academicYear: (y) => `Ακαδ. έτος ${y}`,
+    academicYear: (y) => `${y}`,
     darkMode: 'Σκούρο θέμα',
     install: 'Εγκατάσταση',
     installHow: {
@@ -74,6 +74,20 @@ export const texts: Record<Lang, Text> = {
       menu: 'Χρησιμοποίησε το μενού του browser για εγκατάσταση ή προσθήκη στην αρχική οθόνη.',
     },
     languageToggle: 'Εναλλαγή γλώσσας περιλήψεων',
+    navWorkspace: 'Πλοήγηση μαθημάτων',
+    navCoursesLabel: 'Μαθήματα',
+    overviewLabel: 'Επισκόπηση',
+    overviewHeading: 'Επισκόπηση',
+    overviewSub: 'Ενεργές εργασίες, προθεσμίες και οι 5 πιο πρόσφατες ανακοινώσεις. Επίλεξε μάθημα για το πλήρες ιστορικό του.',
+    deliverablesHeading: 'Προθεσμίες & Εργασίες',
+    latestAnnouncementsHeading: 'Πρόσφατες ανακοινώσεις',
+    noDeliverables: 'Καμία ενεργή εργασία ή προθεσμία.',
+    noAnnouncements: 'Καμία ανακοίνωση ακόμη.',
+    noMatchingItems: 'Δεν βρέθηκαν στοιχεία για αυτό το φίλτρο.',
+    courseFilterLabel: 'Φίλτρο ανά τύπο',
+    filterAll: 'Όλα',
+    filterDeliverables: 'Εργασίες & Προθεσμίες',
+    filterAnnouncements: 'Ανακοινώσεις',
     updatedAgo: (ago) => `Ενημέρωση ${ago}`,
     updatedExact: (exact) => `Τελευταία ενημέρωση: ${exact} (Αθήνα)`,
     staleTitle: 'Παλαιά ή ελλιπή δεδομένα',
@@ -82,17 +96,6 @@ export const texts: Record<Lang, Text> = {
     stalePartial: 'Ο τελευταίος έλεγχος του Moodle ήταν μερικός — κάποια μαθήματα ίσως δεν ενημερώθηκαν.',
     staleFailed: 'Ο τελευταίος έλεγχος του Moodle απέτυχε. Εμφανίζεται το τελευταίο έγκυρο αντίγραφο.',
     offlineBanner: (exact) => `Χωρίς σύνδεση — βλέπεις το αποθηκευμένο αντίγραφο (${exact}).`,
-    needsActionHeading: 'Χρειάζονται ενέργεια',
-    needsActionSub: 'Προθεσμίες, ενεργές εργασίες και πρόσφατες ανακοινώσεις που ζητούν κάτι από εσένα.',
-    nothingUrgent: 'Καμία επείγουσα προθεσμία αυτή τη στιγμή.',
-    noMatchingItems: 'Δεν βρέθηκαν στοιχεία για αυτό το φίλτρο.',
-    byCourseHeading: 'Ανά μάθημα',
-    allCourses: 'Όλα τα μαθήματα',
-    filterByType: 'Φίλτρο ανά τύπο',
-    filterAll: 'Όλα',
-    filterDeliverables: 'Εργασίες & Προθεσμίες',
-    filterAnnouncements: 'Ανακοινώσεις',
-    deadlinePrefix: 'Προθεσμία',
     kindLabel: {
       announcement: 'Ανακοίνωση',
       project: 'Εργασία',
@@ -111,12 +114,9 @@ export const texts: Record<Lang, Text> = {
     unconfirmedHint: 'Διαβάστηκε από κείμενο ή PDF, όχι από πεδίο προθεσμίας του Moodle.',
     evidencePage: (p) => `σελ. ${p}`,
     openMoodle: 'Moodle',
-    showMore: (n) => `Εμφάνιση ακόμη ${n}`,
-    showLess: 'Λιγότερα',
     attachments: 'Συνημμένα',
-    statDeadlines: (n) => (n === 1 ? '1 προθεσμία' : `${n} προθεσμίες`),
-    statProjects: (n) => (n === 1 ? '1 εργασία' : `${n} εργασίες`),
-    statCourses: (n) => (n === 1 ? '1 μάθημα' : `${n} μαθήματα`),
+    statDeliverables: (n) => (n === 1 ? '1 εργασία/προθεσμία' : `${n} εργασίες & προθεσμίες`),
+    statAnnouncements: (n) => (n === 1 ? '1 ανακοίνωση' : `${n} ανακοινώσεις`),
     loadingLabel: 'Φόρτωση ροής μαθημάτων…',
     emptyTitle: 'Δεν υπάρχει ακόμη ροή μαθημάτων',
     emptyBody: 'Μόλις ολοκληρωθεί ο επόμενος συγχρονισμός από το Moodle, οι ανακοινώσεις και οι εργασίες θα εμφανιστούν εδώ.',
@@ -129,7 +129,7 @@ export const texts: Record<Lang, Text> = {
     lang: 'en',
     locale: 'en-GB',
     skipToContent: 'Skip to content',
-    academicYear: (y) => `Academic year ${y}`,
+    academicYear: (y) => `${y}`,
     darkMode: 'Dark mode',
     install: 'Install',
     installHow: {
@@ -139,6 +139,20 @@ export const texts: Record<Lang, Text> = {
       menu: 'Use your browser menu to install or add cue to your home screen.',
     },
     languageToggle: 'Switch summary language',
+    navWorkspace: 'Course navigation',
+    navCoursesLabel: 'Courses',
+    overviewLabel: 'Overview',
+    overviewHeading: 'Overview',
+    overviewSub: 'Active projects, deadlines, and the 5 latest announcements. Pick a course to see its full feed.',
+    deliverablesHeading: 'Deadlines & Projects',
+    latestAnnouncementsHeading: 'Latest announcements',
+    noDeliverables: 'No active deadlines or projects.',
+    noAnnouncements: 'No announcements yet.',
+    noMatchingItems: 'No items match this filter.',
+    courseFilterLabel: 'Filter by type',
+    filterAll: 'All',
+    filterDeliverables: 'Projects & Deadlines',
+    filterAnnouncements: 'Announcements',
     updatedAgo: (ago) => `Updated ${ago}`,
     updatedExact: (exact) => `Last updated: ${exact} (Athens)`,
     staleTitle: 'Feed may be out of date',
@@ -147,17 +161,6 @@ export const texts: Record<Lang, Text> = {
     stalePartial: 'The last Moodle check was partial — some courses may not have updated.',
     staleFailed: 'The last Moodle check failed. Showing the last good copy.',
     offlineBanner: (exact) => `Offline — showing your saved copy (${exact}).`,
-    needsActionHeading: 'Needs action',
-    needsActionSub: 'Upcoming deadlines, active projects, and recent announcements asking you to do something.',
-    nothingUrgent: 'Nothing urgent right now.',
-    noMatchingItems: 'No items match this filter.',
-    byCourseHeading: 'By course',
-    allCourses: 'All courses',
-    filterByType: 'Filter by type',
-    filterAll: 'All',
-    filterDeliverables: 'Projects & Deadlines',
-    filterAnnouncements: 'Announcements',
-    deadlinePrefix: 'Due',
     kindLabel: {
       announcement: 'Announcement',
       project: 'Project',
@@ -176,12 +179,9 @@ export const texts: Record<Lang, Text> = {
     unconfirmedHint: 'Inferred from text or a PDF rather than a Moodle deadline field.',
     evidencePage: (p) => `p. ${p}`,
     openMoodle: 'Moodle',
-    showMore: (n) => `Show ${n} more`,
-    showLess: 'Show less',
     attachments: 'Attachments',
-    statDeadlines: (n) => (n === 1 ? '1 deadline' : `${n} deadlines`),
-    statProjects: (n) => (n === 1 ? '1 project' : `${n} projects`),
-    statCourses: (n) => (n === 1 ? '1 course' : `${n} courses`),
+    statDeliverables: (n) => (n === 1 ? '1 deliverable' : `${n} deliverables`),
+    statAnnouncements: (n) => (n === 1 ? '1 announcement' : `${n} announcements`),
     loadingLabel: 'Loading course feed…',
     emptyTitle: 'No course feed yet',
     emptyBody: 'Once the next Moodle sync finishes, announcements, projects and deadlines will appear here.',

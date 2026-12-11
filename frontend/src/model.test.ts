@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildViewModel, getStaleInfo, isInferredDeadline, splitCourseName } from './model'
+import { buildViewModel, getStaleInfo, isInferredDeadline, safeMoodleHref, splitCourseName } from './model'
 import type { Feed, FeedItem } from './types'
 
 const NOW = Date.parse('2026-12-12T10:00:00+02:00')
@@ -53,6 +53,14 @@ describe('splitCourseName', () => {
   })
 })
 
+describe('safeMoodleHref', () => {
+  it('allows plain edu.dmst.aueb.gr https URLs and rejects others', () => {
+    expect(safeMoodleHref('https://edu.dmst.aueb.gr/mod/assign/view.php?id=9')).toBe('https://edu.dmst.aueb.gr/mod/assign/view.php?id=9')
+    expect(safeMoodleHref('javascript:alert(1)')).toBe('https://edu.dmst.aueb.gr/')
+    expect(safeMoodleHref('https://evil.example/phish')).toBe('https://edu.dmst.aueb.gr/')
+  })
+})
+
 describe('getStaleInfo', () => {
   it('marks fresh ok feeds as not stale', () => {
     expect(getStaleInfo(feed([]), NOW)).toEqual({ stale: false, over24h: false, sourceProblem: null })
@@ -70,10 +78,14 @@ describe('getStaleInfo', () => {
 })
 
 describe('buildViewModel', () => {
-  it('orders upcoming deadlines soonest-first, then projects (required first), then recent action announcements', () => {
+  it('separates deliverables (soonest first, then required/optional projects) from the 5 latest announcements', () => {
     const f = feed([
-      item({ id: 'a-old', kind: 'announcement', action_required: true, published: '2026-10-10T10:00:00+03:00' }),
-      item({ id: 'a-recent', kind: 'announcement', action_required: true, published: '2026-12-11T10:00:00+02:00' }),
+      item({ id: 'a1', published: '2026-12-01T10:00:00+02:00' }),
+      item({ id: 'a2', published: '2026-12-02T10:00:00+02:00' }),
+      item({ id: 'a3', published: '2026-12-03T10:00:00+02:00' }),
+      item({ id: 'a4', published: '2026-12-04T10:00:00+02:00' }),
+      item({ id: 'a5', published: '2026-12-05T10:00:00+02:00' }),
+      item({ id: 'a6', published: '2026-12-06T10:00:00+02:00' }),
       item({ id: 'p-opt', kind: 'project', action_required: false, published: '2026-10-01T10:00:00+03:00' }),
       item({ id: 'p-req', kind: 'project', action_required: true, published: '2026-10-02T10:00:00+03:00' }),
       item({ id: 'd-later', kind: 'deadline', deadline: '2026-12-20T23:59:00+02:00', deadline_origin: 'moodle', action_required: true }),
@@ -81,12 +93,11 @@ describe('buildViewModel', () => {
     ])
 
     const vm = buildViewModel(f, NOW)
-    expect(vm.needsAction.map((x) => x.item.id)).toEqual(['d-soon', 'd-later', 'p-req', 'p-opt', 'a-recent'])
-    expect(vm.needsAction[0]?.imminent).toBe(true)
-    expect(vm.needsAction[0]?.inferred).toBe(true)
-    expect(isInferredDeadline(vm.needsAction[0]!.item)).toBe(true)
-    expect(vm.needsAction[1]?.imminent).toBe(false)
-    expect(vm.needsAction[1]?.inferred).toBe(false)
+    expect(vm.deliverables.map((x) => x.item.id)).toEqual(['d-soon', 'd-later', 'p-req', 'p-opt'])
+    expect(vm.latestAnnouncements.map((x) => x.id)).toEqual(['a6', 'a5', 'a4', 'a3', 'a2'])
+    expect(vm.deliverables[0]?.imminent).toBe(true)
+    expect(vm.deliverables[0]?.inferred).toBe(true)
+    expect(isInferredDeadline(vm.deliverables[0]!.item)).toBe(true)
   })
 
   it('marks same-day passed deadlines as overdue and not imminent', () => {
@@ -95,8 +106,8 @@ describe('buildViewModel', () => {
       item({ id: 'd-later-today', kind: 'deadline', deadline: '2026-12-12T23:59:00+02:00', deadline_origin: 'moodle', action_required: true }),
     ])
     const vm = buildViewModel(f, NOW)
-    expect(vm.needsAction.map((x) => x.item.id)).toEqual(['d-later-today', 'd-earlier-today'])
-    expect(vm.needsAction[0]).toMatchObject({ overdue: false, imminent: true, daysLeft: 0 })
-    expect(vm.needsAction[1]).toMatchObject({ overdue: true, imminent: false, daysLeft: 0 })
+    expect(vm.deliverables.map((x) => x.item.id)).toEqual(['d-later-today', 'd-earlier-today'])
+    expect(vm.deliverables[0]).toMatchObject({ overdue: false, imminent: true, daysLeft: 0 })
+    expect(vm.deliverables[1]).toMatchObject({ overdue: true, imminent: false, daysLeft: 0 })
   })
 })
