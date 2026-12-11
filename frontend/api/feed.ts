@@ -35,3 +35,11 @@ export async function POST(request: Request): Promise<Response> {
     return json({ status: 500, body: { error: 'could not store feed' } })
   }
 }
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    if (request.method === 'GET') return GET()
+    if (request.method === 'POST') return POST(request)
+    return json({ status: 405, body: { error: 'method not allowed' } }, { Allow: 'GET, POST' })
+  },
+}

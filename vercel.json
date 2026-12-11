@@ -4,9 +4,19 @@
     "frontend": {
       "root": "frontend",
       "framework": "vite"
+    },
+    "feed": {
+      "root": "frontend",
+      "entrypoint": "api/feed.ts"
     }
   },
   "rewrites": [
+    {
+      "source": "/api/feed",
+      "destination": {
+        "service": "feed"
+      }
+    },
     {
       "source": "/(.*)",
       "destination": {
