@@ -64,7 +64,6 @@ with ajv against `schema/feed.schema.json`), `frontend/server/blob-store.ts` (st
 | Exactly the stored feed again (a retry) | 200 `unchanged`, nothing written |
 | Newer `generated_at`, same items | 200 `refreshed`: `feed.json` updated so the page is not stale; no new backup |
 | Valid, new content | 200 `stored`; the feed it replaces becomes `feed.previous.json` |
-| Another write landed in between (ETag mismatch) | 409, send again |
 
 `GET /api/feed` returns the stored feed with cache headers, or 404 before the first feed.
 

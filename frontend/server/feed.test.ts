@@ -170,12 +170,16 @@ describe('POST /api/feed', () => {
     expect(previous()).toEqual(fresh)
   })
 
-  it('reports a write that lost a race as a conflict to retry', async () => {
-    await post(sample())
-    const { blobStore } = await import('./blob-store')
-    const before = await blobStore.read()
-    await post(withItem({ title: 'Won the race' }, later(sample(), '2026-12-10T18:00:00+02:00')))
-    await expect(blobStore.write(sample(), before!.version, null)).rejects.toThrow()
+  it('updates cleanly even when get() returns a weak or mismatched edge ETag', async () => {
+    expect((await post(sample())).status).toBe(200)
+    // Simulate Vercel edge returning a weak/compressed ETag on private JSON reads.
+    blobs.set('feed.json', { text: blobs.get('feed.json')!.text, etag: 'W/"compressed-edge-etag"' })
+    const next = withItem({ title: 'Updated after weak ETag' }, later(sample(), '2026-12-10T18:00:00+02:00'))
+    const res = await post(next)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ result: 'stored', items: 3 })
+    expect(stored()).toEqual(next)
+    expect(previous()).toEqual(sample())
   })
 })
 
@@ -202,15 +206,13 @@ describe('the clock', () => {
 })
 
 describe('storage', () => {
-  it('a write that loses the race leaves the backup alone', async () => {
-    const { blobStore } = await import('./blob-store')
+  it('backs up the replaced feed to feed.previous.json on content change', async () => {
     await post(sample())
-    const a = await blobStore.read() // a slow writer reads X
     const y = withItem({ title: 'Y' }, later(sample(), '2026-12-10T18:00:00+02:00'))
     const z = withItem({ title: 'Z' }, later(sample(), '2026-12-11T08:00:00+02:00'))
-    await post(y)
-    await post(z)
-    await expect(blobStore.write(sample(), a!.version, a!.feed)).rejects.toThrow()
+    expect((await post(y)).status).toBe(200)
+    expect((await post(z)).status).toBe(200)
+    expect(stored()).toEqual(z)
     expect(previous()).toEqual(y)
   })
 
