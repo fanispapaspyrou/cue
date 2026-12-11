@@ -1,41 +1,44 @@
 # cue — Product & Design Direction
 
 ## Product identity
-**cue** is a **Semester Radar + AI Brief Pack** for AUEB DMST students.
-It does not try to replace a professor's Moodle PDF — it solves three recurring weekly problems reliably:
-1. **Course & Project Map:** Which of my courses have a project, is it required or optional, when/how do I hand it in, and where is the official brief on Moodle?
-2. **AI Starter Pack:** One-click **Copy for AI** packaging verified facts, deadlines, submission rules, and official Moodle links into a ready-to-paste brief for any AI chatbot.
-3. **Moodle Change Radar:** Deterministic tracking of every new file, replaced brief, edited announcement, and moved deadline — plus a unified **Opportunities** feed for Athens events and hackathons.
+**cue** is a calm, precision workspace for DMST students of one year. It answers three questions every week without scrolling through scattered Moodle pages:
+1. **What needs attention right now?** Smart Overview: upcoming deadlines, active projects, and the 5 newest announcements across all courses.
+2. **What is happening in each course?** One-click sidebar navigation to any individual course — showing only that course's project/deadlines and chronological announcements.
+3. **Can I trust this date?** Any date inferred from a PDF or post (not a Moodle date field) is marked "unconfirmed" with the exact quote and page number, and the workspace always shows when the feed was last updated.
+
+The data comes from Muse (an agent that reads Moodle) through a validated feed. cue never hosts course files or full texts.
 
 ## Visual direction
-Calm, editorial, scannable clarity built for students with ADHD and anyone overwhelmed by scattered Moodle pages.
+**Crisp Swiss / Linear precision.** Sharp 1px hairlines, cool monochrome surface hierarchy, surgical Ciel accent, always-visible concise summaries, and zero card-in-card clutter.
+
+### Layout architecture
+- **Desktop (`>= 64rem`):** Fixed-width left sidebar (`18rem`, `--sidebar` surface, `1px` right hairline) with `cue` brand + **Overview** + your **courses** (numbered `1`–`9` with live counts and keyboard shortcuts `0`–`9`). Right main workspace pane shows ONLY the selected view — zero duplication, crystal clear context.
+- **Mobile / Tablet (`< 64rem`):** Clean sticky top bar with current view title + slide-down/horizontal workspace switcher so jumping between Overview and any course takes one tap.
 
 ### Palette & tokens (`frontend/src/styles.css`)
-- **Ground:** `#ffffff` (light) / `#17181c` (dark)
-- **Ink:** `#17181c` (light) / `#f1f1f3` (dark)
-- **Soft (secondary text):** `#4a5560` (light) / `#b4b7c0` (dark)
-- **Accent (Ciel):** `#7ecdf2` (`--on-accent: #17181c`) — reserved for high-signal focus: required status, imminent deadlines (<= 3 days), primary actions, active tab line, today, and "New" dots.
-- **Line (hairlines):** `#cfe5f0` (light) / `#33353d` (dark)
-- **Raised (quiet surface):** `#eaf6fd` (light) / `#24262c` (dark)
-- **Derived status tokens:**
-  - Required pill: `--accent` ground with `--on-accent` ink
-  - Optional pill: `--raised` ground with `--ink` and `1px solid var(--line)`
-  - Unclear pill: transparent ground with `--soft` ink and `1px dashed var(--soft)`
+- **Ground (main canvas):** `#ffffff` (light) / `#111215` (dark)
+- **Sidebar (quiet chrome):** `#f7f8fa` (light) / `#16181d` (dark)
+- **Raised (hover / subtle surface):** `#eef2f6` (light) / `#1e2128` (dark)
+- **Ink (primary text):** `#111318` (light) / `#f2f3f5` (dark)
+- **Soft (secondary text):** `#4b5563` (light) / `#9ca3af` (dark)
+- **Line (hairlines):** `#e2e6ec` (light) / `#272a33` (dark)
+- **Accent (Ciel):** `#7ecdf2` (`--on-accent: #111318`) — surgical high-signal focus only: active sidebar indicator, required pill, imminent deadlines (<= 3 days), live status dot, active language pill.
+- **Warning (inferred / stale):** `--warn-bg`, `--warn-border`, `--warn-ink` (warm amber, high contrast in both themes).
 
 ### Typography
 - **Font family:** `Commissioner Variable` (full Greek + Latin, geometric humanist)
-- **Display headings:** `clamp(1.625rem, 1.35rem + 1.1vw, 2.25rem)`, weight `600`, `'FLAR' 100`, line-height `1.18`, tracking `-0.012em`
-- **Body copy:** `1.0625rem` (`17px`), line-height `1.5`, max reading measure `60ch`
-- **Meta / secondary:** `0.9375rem` (`15px`) minimum for readable labels; `0.8125rem` (`13px`) only for uppercase/tabular micro-badges and tile months
-- **Numerals:** `tabular-nums` for dates, counts, and timestamps
+- **View title:** `clamp(1.5rem, 1.25rem + 0.9vw, 1.9375rem)`, weight `600`, `'FLAR' 100`, line-height `1.18`, tracking `-0.02em`
+- **Section headers:** `0.8125rem` (`13px`) uppercase tracked micro-headers (`0.08em`) paired with `tabular-nums` counts
+- **Body & summaries:** `1rem` (`16px`), line-height `1.52`, max measure `64ch`
+- **Numerals:** `tabular-nums` for dates, counts, timestamps, and shortcut keys
 
 ### Radii, spacing & density
-- **Base radius:** `0.5rem` (`--radius`); pill radius `999px` for status tags & course filter chips
-- **Page measure:** max `72rem`, responsive `--gutter` (`1.25rem` to `3rem`)
-- **Touch targets:** minimum `2.75rem` (`44px`) on interactive buttons, pills, and links
+- **Base radius:** `0.375rem` (`6px`, `--radius`) for crisp Linear-grade geometry; `999px` for status pills
+- **Touch targets:** minimum `2.75rem` (`44px`) on interactive buttons, nav items, and links
 
 ### Motion (`emil-design-eng`)
-- **Curves:** `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)` for UI transitions, `--glide: cubic-bezier(0.2, 0.8, 0.2, 1)` for view transitions and disclosures
-- **Feedback:** `transform: scale(0.97)` on `:active` (`140ms var(--ease-out)`) for all buttons and toggle chips
-- **Hover gating:** hover elevation/tint gated where needed with `@media (hover: hover) and (pointer: fine)`
-- **Reduced motion:** all movement and transitions disabled under `(prefers-reduced-motion: reduce)`
+- **Curves:** `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)` for UI transitions, `--glide: cubic-bezier(0.2, 0.8, 0.2, 1)` for logo draw and dark-mode reveal
+- **Keyboard actions:** zero animation when switching views with `0`–`5`
+- **Feedback:** `transform: scale(0.97)` on `:active` (`140ms var(--ease-out)`)
+- **Hover gating:** `@media (hover: hover) and (pointer: fine)`
+- **Reduced motion:** all movement disabled under `(prefers-reduced-motion: reduce)`

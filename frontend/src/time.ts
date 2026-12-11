@@ -1,7 +1,9 @@
-/** Deadlines arrive as Athens wall time with no offset ("2026-10-21T23:59"). To compare them with
- *  now from any time zone, both sides become "wall milliseconds": the Athens clock read as if UTC. */
+/** Europe/Athens date & time helpers for ISO 8601 timestamps from /api/feed. */
 
-const athensClock = new Intl.DateTimeFormat('en-GB', {
+export const HOUR = 3_600_000
+export const DAY = 86_400_000
+
+const athensParts = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Athens',
   hourCycle: 'h23',
   year: 'numeric',
@@ -11,56 +13,80 @@ const athensClock = new Intl.DateTimeFormat('en-GB', {
   minute: 'numeric',
 })
 
-export const DAY = 86_400_000
+/** Parses an ISO 8601 timestamp into UTC epoch ms, or null if invalid. */
+export function parseIso(iso: string | null | undefined): number | null {
+  if (!iso) return null
+  const ms = Date.parse(iso)
+  return Number.isNaN(ms) ? null : ms
+}
 
-export function athensWall(date: Date): number {
-  const p = Object.fromEntries(athensClock.formatToParts(date).map((x) => [x.type, Number(x.value)]))
+/** Converts an instant into Athens wall-clock ms (read as UTC) for calendar-day math. */
+export function athensWall(ms: number): number {
+  const p = Object.fromEntries(athensParts.formatToParts(new Date(ms)).map((x) => [x.type, Number(x.value)]))
   return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!)
 }
 
-export interface Moment {
-  ms: number
-  hasTime: boolean
+/** Whole calendar days in Athens from `nowMs` to `targetMs` (0 = today, 1 = tomorrow, -1 = yesterday). */
+export function daysUntil(targetMs: number, nowMs: number): number {
+  return Math.floor(athensWall(targetMs) / DAY) - Math.floor(athensWall(nowMs) / DAY)
 }
 
-/** A date without a time lasts until the end of that day. Anything that is not exactly one date (a
- *  range, another time zone, free text) is null: better no date than a wrong one. */
-export function parseWall(text: string | null): Moment | null {
-  const m = /^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::\d\d)?)?$/.exec(text?.trim() ?? '')
-  if (!m) return null
-  const [y, mo, d, h, min] = m.slice(1).map((x) => (x === undefined ? undefined : Number(x)))
-  const hasTime = h !== undefined
-  if ((h ?? 0) > 23 || (min ?? 0) > 59) return null
-  const ms = Date.UTC(y!, mo! - 1, d, h ?? 23, min ?? 59)
-  return new Date(ms).getUTCMonth() === mo! - 1 ? { ms, hasTime } : null
+/** True when `iso` is older than `hours` relative to `nowMs`. */
+export function isOlderThanHours(iso: string | null | undefined, hours: number, nowMs: number): boolean {
+  const ms = parseIso(iso)
+  if (ms === null) return true
+  return nowMs - ms > hours * HOUR
 }
 
-export function daysUntil(ms: number, now: number): number {
-  return Math.floor(ms / DAY) - Math.floor(now / DAY)
+/** Short date + time in Athens, e.g. "Fri 11 Dec, 23:59" or "Παρ 11 Δεκ, 23:59". */
+export function formatDateTime(ms: number, locale: string): string {
+  const datePart = new Intl.DateTimeFormat(locale, {
+    timeZone: 'Europe/Athens',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+    .format(ms)
+    .replace(',', '')
+  const timePart = new Intl.DateTimeFormat(locale, {
+    timeZone: 'Europe/Athens',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(ms)
+  return `${datePart}, ${timePart}`
 }
 
-export function formatWall(ms: number, locale: string, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(ms)
+/** Compact date in Athens, e.g. "11 Dec" or "11 Δεκ". */
+export function formatShortDate(ms: number, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: 'Europe/Athens',
+    day: 'numeric',
+    month: 'short',
+  }).format(ms)
 }
 
-/** "Fri 11 Dec, 23:59" */
-export function exact(m: Moment, locale: string): string {
-  const day = formatWall(m.ms, locale, { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')
-  return m.hasTime ? `${day}, ${formatWall(m.ms, locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}` : day
+/** Month abbreviation + day number for calendar tiles in Athens time. */
+export function formatTile(ms: number, locale: string): { month: string; day: string; time: string } {
+  const month = new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Athens', month: 'short' })
+    .format(ms)
+    .replace('.', '')
+  const day = new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Athens', day: 'numeric' }).format(ms)
+  const time = new Intl.DateTimeFormat(locale, {
+    timeZone: 'Europe/Athens',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(ms)
+  return { month, day, time }
 }
 
-/** "Friday, 23:59": for next to a date that is already on screen. */
-export function dayAndTime(m: Moment, locale: string): string {
-  const day = formatWall(m.ms, locale, { weekday: 'long' })
-  return m.hasTime ? `${day}, ${formatWall(m.ms, locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}` : day
-}
-
-/** "12 minutes ago", "3 hours ago", "yesterday": how long ago a real moment (ms) was. */
-export function ago(ms: number, date: Date, locale: string): string {
-  const minutes = Math.round((date.getTime() - ms) / 60_000)
-  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
-  if (minutes < 60) return format.format(-Math.max(minutes, 0), 'minute')
-  const hours = Math.round(minutes / 60)
-  if (hours < 48) return format.format(-hours, 'hour')
-  return format.format(-Math.round(hours / 24), 'day')
+/** Relative time string ("12 minutes ago", "3 hours ago", "yesterday"). Clamps minor clock skew to 0. */
+export function formatAgo(ms: number, nowMs: number, locale: string): string {
+  const diffMin = Math.max(0, Math.round((nowMs - ms) / 60_000))
+  const fmt = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  if (diffMin < 60) return fmt.format(-diffMin, 'minute')
+  const diffHours = Math.round(diffMin / 60)
+  if (diffHours < 48) return fmt.format(-diffHours, 'hour')
+  return fmt.format(-Math.round(diffHours / 24), 'day')
 }

@@ -1,51 +1,34 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { loadData, readEvent, UnauthorizedError } from './load'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { loadFeed } from './load'
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
+afterEach(() => vi.unstubAllGlobals())
 
-it('refuses what cannot be shown, and repairs the rest', () => {
-  for (const bad of [null, 'x', 3, {}, { id: 'a', title: 't' }, { id: 'a', title: 't', starts: 20261205 }, { id: 'a', title: 't', starts: 'soon' }])
-    expect(readEvent(bad)).toBeNull()
-  expect(readEvent({ id: 'a', title: 't', starts: '2026-12-20', ends: '2026-12-02', place: { x: 1 }, announced: 'x' })).toEqual({
-    id: 'a', title: 't', starts: '2026-12-20', ends: null, summary: '', place: '', price: '', url: '', announced: 0,
+describe('loadFeed', () => {
+  it('returns ok with a valid feed', async () => {
+    const sample = {
+      schema_version: 1,
+      generated_at: '2026-12-12T09:00:00+02:00',
+      academic_year: '2026-2027',
+      source_status: { state: 'ok', last_successful_moodle_check: '2026-12-12T09:00:00+02:00' },
+      items: [],
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(sample)))
+    expect(await loadFeed()).toEqual({ status: 'ok', feed: sample })
   })
-})
 
-it('sends the bearer token on every /api call and throws UnauthorizedError on 401', async () => {
-  const seen: Array<{ url: string; auth: string | null }> = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input)
-      const headers = new Headers(init?.headers)
-      seen.push({ url, auth: headers.get('authorization') })
-      if (url.endsWith('/api/status')) return Response.json({ last_check: null, last_attempt: null, last_result: null })
-      return Response.json([])
-    }),
-  )
+  it('returns empty on 404 or non-JSON static fallback', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"no feed yet"}', { status: 404, headers: { 'content-type': 'application/json' } })))
+    expect(await loadFeed()).toEqual({ status: 'empty' })
 
-  await loadData(null, 'test-jwt-123')
-  expect(seen.map((s) => s.url).sort()).toEqual([
-    '/api/changes?since=30d',
-    '/api/courses',
-    '/api/events',
-    '/api/groups',
-    '/api/hackathons',
-    '/api/status',
-  ])
-  for (const call of seen) expect(call.auth).toBe('Bearer test-jwt-123')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } })))
+    expect(await loadFeed()).toEqual({ status: 'empty' })
+  })
 
-  // Without a token (local `cue serve`), no Authorization header is sent.
-  seen.length = 0
-  await loadData(null)
-  for (const call of seen) expect(call.auth).toBeNull()
+  it('throws on 500 or malformed JSON shape', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('oops', { status: 500 })))
+    await expect(loadFeed()).rejects.toThrow(/500/)
 
-  // A 401 surfaces as UnauthorizedError so the app clears the session.
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => new Response(JSON.stringify({ detail: 'sign-in required' }), { status: 401 })),
-  )
-  await expect(loadData(null, 'expired-jwt')).rejects.toBeInstanceOf(UnauthorizedError)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ hello: 'world' })))
+    await expect(loadFeed()).rejects.toThrow(/unexpected feed shape/)
+  })
 })

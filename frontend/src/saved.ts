@@ -1,39 +1,32 @@
-import type { Data } from './feed'
+import { isFeed } from './load'
+import type { Feed } from './types'
 
-/** The last good data, so cue still opens without internet. Not localStorage: courses can outgrow it. */
+/** Stores the last good feed in the Cache API so cue still opens offline. */
 const CACHE = 'cue-data'
-const KEY = '/saved'
+const KEY = '/saved-feed'
 
-export interface Saved {
-  data: Data
-  /** When it was loaded, in ms. */
+export interface SavedFeed {
+  feed: Feed
   at: number
 }
 
-export async function save(data: Data) {
+export async function saveFeed(feed: Feed): Promise<void> {
   try {
     const cache = await caches.open(CACHE)
-    await cache.put(KEY, Response.json({ data, at: Date.now() } satisfies Saved))
+    await cache.put(KEY, Response.json({ feed, at: Date.now() } satisfies SavedFeed))
   } catch {
-    // Storage is blocked or full: cue then needs internet to open.
+    // Storage blocked or full: cue works online without cache.
   }
 }
 
-export async function readSaved(): Promise<Saved | null> {
+export async function readSavedFeed(): Promise<SavedFeed | null> {
   try {
     const found = await (await caches.open(CACHE)).match(KEY)
-    return found ? ((await found.json()) as Saved) : null
+    if (!found) return null
+    const parsed = (await found.json()) as Partial<SavedFeed>
+    if (!isFeed(parsed?.feed) || typeof parsed.at !== 'number') return null
+    return { feed: parsed.feed, at: parsed.at }
   } catch {
     return null
-  }
-}
-
-/** Drop cached course data on sign-out or account deletion so the next visitor never sees it. */
-export async function clearSaved() {
-  try {
-    const cache = await caches.open(CACHE)
-    await cache.delete(KEY)
-  } catch {
-    // Storage blocked or unavailable.
   }
 }

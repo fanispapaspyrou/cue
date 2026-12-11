@@ -2,7 +2,7 @@
   "id": "/",
   "name": "cue",
   "short_name": "cue",
-  "description": "Your university projects, Athens events and hackathons, soonest first.",
+  "description": "Your course projects, deadlines and announcements from Moodle, soonest first.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
