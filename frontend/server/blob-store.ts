@@ -1,7 +1,7 @@
 /** The feed in private Vercel Blob: `feed.json` now, `feed.previous.json` the last good copy before it.
  *  Reads skip the CDN cache, so a check against the stored feed always sees the newest one. */
-import { BlobPreconditionFailedError, get, put } from '@vercel/blob'
-import { ConflictError, type Feed, type FeedStore } from './feed.js'
+import { get, put } from '@vercel/blob'
+import type { Feed, FeedStore } from './feed.js'
 
 const CURRENT = 'feed.json'
 const PREVIOUS = 'feed.previous.json'
@@ -18,28 +18,22 @@ async function readJson(pathname: string): Promise<{ feed: Feed; version: string
   }
 }
 
-const write = (pathname: string, feed: Feed, ifMatch?: string) =>
+const write = (pathname: string, feed: Feed) =>
   put(pathname, JSON.stringify(feed), {
     access: 'private',
     contentType: 'application/json',
     addRandomSuffix: false,
     allowOverwrite: true,
     cacheControlMaxAge: 60,
-    ...(ifMatch && { ifMatch }),
   })
 
 export const blobStore: FeedStore = {
   read: () => readJson(CURRENT),
-  // The backup is written only once the new feed is in, so a write that lost a race never replaces
-  // it. The very first write has no ETag to check (the SDK offers no "only if absent"): Muse is the
-  // only writer, so two first feeds at once are not expected.
-  async write(feed, version, previous) {
-    try {
-      await write(CURRENT, feed, version ?? undefined)
-    } catch (err) {
-      if (err instanceof BlobPreconditionFailedError) throw new ConflictError(String(err))
-      throw err
-    }
+  // Note: `get()` returns the HTTP response ETag (weak/compressed for JSON on Vercel's edge), which
+  // does not match the raw storage ETag expected by `put({ ifMatch })`. Muse is the only writer and
+  // `receive()` already enforces monotonic `generated_at`, so we overwrite directly and then back up.
+  async write(feed, _version, previous) {
+    await write(CURRENT, feed)
     if (previous) {
       try {
         await write(PREVIOUS, previous)
