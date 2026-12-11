@@ -10,18 +10,13 @@ test('opens without internet with what it last read, and says it is old', async 
   await page.evaluate(() => navigator.serviceWorker.ready)
   await expect.poll(() => page.evaluate(async () => !!(await caches.match('/saved')))).toBe(true)
 
-  // One bad answer on a fresh visit does not empty the copy.
-  await page.route('**/api/events', (r) => r.fulfill({ status: 500 }))
-  await page.reload()
-  await expect(page.getByText("Some events couldn't be read.")).toBeVisible()
-
   await context.setOffline(true)
   await page.route('**/api/**', (r) => r.abort())
-  await page.goto('/calendar')
+  await page.goto('/projects')
   await expect(page.getByText(/^No connection\. This is from/)).toBeVisible()
   await page.goto('/')
   await expect(first).toHaveText(title)
-  await expect(page.getByRole('heading', { level: 3 })).toHaveCount(8)
+  await expect(page.getByRole('heading', { level: 3 })).toHaveCount(3)
 
   await context.setOffline(false)
   await page.unroute('**/api/**')
@@ -48,7 +43,7 @@ test('the download button opens the install window, and explains itself where th
   await expect(download).toHaveCount(0)
   if (browserName !== 'chromium') return // Others never say when it is removed, so it is not remembered.
   await page.reload()
-  await expect(page.getByRole('link', { name: 'Calendar' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Projects', exact: true })).toBeVisible()
   await expect(download).toHaveCount(0)
 })
 
@@ -63,7 +58,7 @@ test.describe('the first visit', () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
     }
     await page.getByRole('button', { name: 'Συνέχισε στον browser' }).click()
-    await expect(page).toHaveURL('/login')
-    await expect(page.getByLabel('Το email του πανεπιστημίου')).toBeVisible()
+    await expect(page).toHaveURL('/')
+    await expect(page.getByRole('heading', { level: 2, name: 'Εργασίες' })).toBeVisible()
   })
 })

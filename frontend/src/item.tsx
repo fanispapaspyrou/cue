@@ -1,27 +1,23 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router'
-import { isSoon } from './agenda'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useParams } from 'react-router'
 import { ProjectChanges } from './changes'
-import { courseName, daysLeft, isUnsure, type Item, nextLabel, type Section, timeLeft } from './feed'
-import { fetchPack } from './load'
+import { courseName, daysLeft, isUnsure, type Item } from './feed'
 import { copyText, downloadMarkdown, linksOnlyMarkdown, place, projectSources, proofQuote, sourceKind, teacherWords, webUrl, workMode } from './markdown'
 import { say } from './note'
-import type { Opportunity } from './opportunities'
 import { NotReady, Page } from './parts'
 import { Tile, useMoving } from './rows'
 import { useApp } from './state'
 import { type Text, useText } from './text'
-import { dayAndTime, daysUntil, exact, parseWall } from './time'
-import { Together } from './together'
-import type { Course, Deadline, PackResponse, Project, Source } from './types'
+import { dayAndTime, daysUntil, parseWall } from './time'
+import type { Course, Deadline, Project, Source } from './types'
 
-export function ItemPage({ section }: { section: Section }) {
+export function ItemPage() {
   const { id } = useParams()
   const t = useText()
   const { feed, markOpened } = useApp()
-  const item = feed?.items.find((i) => i.section === section && i.id === id)
+  const item = feed?.items.find((i) => i.id === id)
   const found = item?.id
-  const list = section === 'projects' ? 'projects' : 'opportunities'
+  const list = 'projects'
   // The list you came from still has your search and filters.
   const { state } = useLocation() as { state: { list?: string } | null }
   const back = state?.list?.startsWith(`/${list}?`) ? state.list : `/${list}`
@@ -31,7 +27,7 @@ export function ItemPage({ section }: { section: Section }) {
   }, [found, markOpened])
 
   return (
-    <Page title={item?.title ?? t[section]}>
+    <Page title={item?.title ?? t.projects}>
       <p className="mb-5">
         <Link to={back} viewTransition className="back">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
@@ -40,40 +36,15 @@ export function ItemPage({ section }: { section: Section }) {
           {t[list]}
         </Link>
       </p>
-      {item ? <Body key={item.id} item={item} /> : feed ? <p className="display">{t.gone}</p> : <NotReady />}
+      {item ? <ProjectBody key={item.id} item={item} /> : feed ? <p className="display">{t.gone}</p> : <NotReady />}
     </Page>
-  )
-}
-
-/** What it is and where the course says so on the left, when it is due on the right. */
-function Body({ item }: { item: Item }) {
-  const t = useText()
-  const moving = useMoving(item)
-  if (item.section === 'projects') return <ProjectBody item={item} />
-  const summary = item.section === 'events' ? item.event.summary : item.hackathon.summary
-  return (
-    <article className="item">
-      <header className="item-head">
-        <h1 className="display" style={moving('title')}>
-          {item.title}
-        </h1>
-        <div className="row-facts mt-3">
-          <span className="text-ink">{item.section === 'events' ? t.event : t.hackathon}</span>
-          {item.context && <span>{item.context}</span>}
-        </div>
-        {summary && <p className="mt-5 max-w-[60ch] text-lg leading-relaxed">{summary}</p>}
-        {!item.over && <Together itemId={item.id} aliases={item.aliases} event={item.section === 'events'} />}
-      </header>
-      <aside className="item-side">
-        <Details item={item} />
-      </aside>
-    </article>
   )
 }
 
 /** A project is what the course says, never a retelling: the facts cue can prove, one quote that
  *  shows it is handed in, and the sources for the student's own chatbot to read. */
-function ProjectBody({ item }: { item: Extract<Item, { section: 'projects' }> }) {
+/** What it is and where the course says so on the left, when it is due on the right. */
+function ProjectBody({ item }: { item: Item }) {
   const t = useText()
   const moving = useMoving(item)
   const { project } = item
@@ -104,39 +75,17 @@ function ProjectBody({ item }: { item: Extract<Item, { section: 'projects' }> })
       <div className="item-more">
         <ProjectSources project={project} />
         <ProjectChanges item={item} />
-        <NotAProject project={project} />
       </div>
     </article>
   )
 }
 
-type PackState = { status: 'loading' } | { status: 'ready'; pack: PackResponse } | { status: 'failed' }
-
-/** The one thing to do here. Local cue copies the full pack; hosted cue holds no course text, so it
- *  copies what it knows and the links. */
+/** The one thing to do here: copy what cue knows and the Moodle links, for any chatbot. */
 function CopyForAi({ project, course }: { project: Project; course: Course }) {
   const t = useText()
-  const { feed } = useApp()
-  const full = (feed?.capabilities.pack ?? false) && Boolean(project.id)
-  const [pack, setPack] = useState<PackState>({ status: 'loading' })
-  const pending = useRef<Promise<PackResponse> | null>(null)
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | null>(null)
 
-  const request = useCallback(() => {
-    const p = fetchPack(project.id!)
-    pending.current = p
-    p.then(
-      (ready) => pending.current === p && setPack({ status: 'ready', pack: ready }),
-      () => pending.current === p && setPack({ status: 'failed' }),
-    )
-    return p
-  }, [project.id])
-
-  // Built when the page opens, so the copy is instant and its size is known before the click.
-  useEffect(() => {
-    if (full) request().catch(() => {})
-  }, [full, request])
   useEffect(
     () => () => {
       if (timer.current !== null) window.clearTimeout(timer.current)
@@ -144,34 +93,21 @@ function CopyForAi({ project, course }: { project: Project; course: Course }) {
     [],
   )
 
-  /** The pack, or the links when it cannot be built, and which of the two it is. */
-  const markdown = () => {
-    const links = () => linksOnlyMarkdown(project, course, t)
-    if (!full) return Promise.resolve({ text: links(), linksOnly: true })
-    const p = pack.status === 'failed' || !pending.current ? request() : pending.current
-    return p.then(
-      (x) => ({ text: x.markdown, linksOnly: false }),
-      () => ({ text: links(), linksOnly: true }),
-    )
-  }
+  const markdown = () => linksOnlyMarkdown(project, course, t)
 
   const onCopy = async () => {
     // Started inside the click: Safari allows the clipboard only then (see copyText).
-    const got = markdown()
-    const ok = await copyText(got.then((g) => g.text))
+    const ok = await copyText(Promise.resolve(markdown()))
     if (timer.current !== null) window.clearTimeout(timer.current)
     setCopied(ok)
     if (!ok) {
       say(t.copyFailed)
       return
     }
-    say((await got).linksOnly ? t.copiedLinksToast : t.copiedToast)
+    say(t.copiedLinksToast)
     timer.current = window.setTimeout(() => setCopied(false), 2200)
   }
 
-  const onDownload = async () => downloadMarkdown(project.title, (await markdown()).text)
-
-  const stats = pack.status === 'ready' ? pack.pack.stats : null
   return (
     <div className="mt-8">
       <div className="flex flex-wrap items-center gap-3">
@@ -188,24 +124,17 @@ function CopyForAi({ project, course }: { project: Project; course: Course }) {
           </svg>
           {copied ? t.copiedForAi : t.copyForAi}
         </button>
-        <button type="button" className="button plain" onClick={() => void onDownload()}>
+        <button type="button" className="button plain" onClick={() => downloadMarkdown(project.title, markdown())}>
           {t.downloadMd}
         </button>
       </div>
-      <p className="mt-3 max-w-[58ch] text-base text-soft">
-        {full ? t.copyWhat : t.copyWhatLinks}
-        {stats && (
-          <span className="mt-1 block tabular-nums">
-            {t.packSize(stats.files_full + stats.files_excerpted, stats.announcements, stats.approx_tokens)}
-          </span>
-        )}
-      </p>
+      <p className="mt-3 max-w-[58ch] text-base text-soft">{t.copyWhatLinks}</p>
     </div>
   )
 }
 
 /** Every milestone, soonest first, in the teacher's own words. */
-function Deadlines({ item }: { item: Extract<Item, { section: 'projects' }> }) {
+function Deadlines({ item }: { item: Item }) {
   const t = useText()
   const { now } = useApp()
   const moving = useMoving(item)
@@ -283,92 +212,6 @@ function ProjectSources({ project }: { project: Project }) {
           )
         })}
       </ul>
-    </section>
-  )
-}
-
-/** Quiet on purpose: a correction, not the thing to do here. Undo comes in the note. */
-function NotAProject({ project }: { project: Project }) {
-  const t = useText()
-  const { feed, hideProject } = useApp()
-  const navigate = useNavigate()
-  const { state } = useLocation() as { state: { list?: string } | null }
-  if (!feed?.capabilities.hide || !project.id) return null
-  const id = project.id
-  return (
-    <p>
-      <button
-        type="button"
-        className="button plain small"
-        onClick={() => {
-          hideProject(id, project.title)
-          void navigate(state?.list?.startsWith('/projects') ? state.list : '/projects', { viewTransition: true })
-        }}
-      >
-        {t.notAProject}
-      </button>
-    </p>
-  )
-}
-
-function Details({ item }: { item: Opportunity }) {
-  const t = useText()
-  const { now } = useApp()
-  const moving = useMoving(item)
-  const at = (text: string | null) => {
-    const m = parseWall(text)
-    return m && exact(m, t.locale)
-  }
-  const e = item.section === 'events' ? item.event : item.hackathon
-  const [from, to] = [parseWall(e.starts), parseWall(e.ends)]
-  const sameDay = from && to && Math.floor(from.ms / 864e5) === Math.floor(to.ms / 864e5)
-  const end = sameDay && to.hasTime ? e.ends!.slice(11, 16) : sameDay ? null : at(e.ends)
-  const facts: [string, ReactNode][] = [
-    ...(item.section === 'hackathons' ? [[t.apply, at(item.hackathon.apply_by)] as [string, string | null]] : []),
-    [
-      t.when,
-      <>
-        <span className="inline-block">
-          {at(e.starts)}
-          {end && ' –'}
-        </span>{' '}
-        {end && <span className="inline-block">{end}</span>}
-      </>,
-    ],
-    [t.where, e.place],
-    ...(item.section === 'events'
-      ? [[t.price, item.event.price] as [string, string]]
-      : ([
-          [t.teamSize, item.hackathon.team],
-          [t.prize, item.hackathon.prize],
-        ] as [string, string][])),
-  ]
-  const url = webUrl(e.url)
-  return (
-    <section className="panel">
-      <h2 className="sr-only">{t.details}</h2>
-      <p className="flex items-center gap-4 pb-5">
-        <Tile at={item.next} soon={isSoon(item, now)} over={item.over} style={moving('when')} />
-        <span>
-          <span className="block text-xl leading-snug font-semibold">{timeLeft(item, now, t)}</span>
-          {!item.over && nextLabel(item, t) && <span className="block text-soft">{nextLabel(item, t)}</span>}
-        </span>
-      </p>
-      <dl className="details">
-        {facts.map(([name, value]) =>
-          value ? (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>{value}</dd>
-            </div>
-          ) : null,
-        )}
-      </dl>
-      {url && (
-        <a href={url} target="_blank" rel="noreferrer" className="button plain mt-5 w-full">
-          {t.website}
-        </a>
-      )}
     </section>
   )
 }

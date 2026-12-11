@@ -1,4 +1,3 @@
-import { localStatus } from './fixtures'
 import { expect, type Page, test } from './setup'
 
 const isoIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
@@ -17,55 +16,11 @@ const comeBack = (page: Page) => page.evaluate(() => document.dispatchEvent(new 
 const noSidewaysScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
 
-test('home shows two weeks, what is due, what changed and what is on', async ({ page }) => {
+test('home shows what is due and what changed', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Projects', 'Changed this week', 'Opportunities'])
-  await expect(page.getByRole('heading', { level: 3 })).toHaveCount(8) // 3 projects, 3 events, 2 hackathons
-  await expect(page.getByRole('region', { name: 'The next two weeks' }).getByRole('listitem')).toHaveCount(14)
-  await page.getByRole('link', { name: /: 1 deadline/ }).first().click()
-  await expect(page).toHaveURL(/\/calendar\?month=/)
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Projects', 'Changed this week'])
+  await expect(page.getByRole('heading', { level: 3 })).toHaveCount(3) // the 3 open projects
   await noSidewaysScroll(page)
-})
-
-test('opportunities: search and filters narrow the list, and survive opening something', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('link', { name: 'Opportunities', exact: true }).click()
-  const titles = page.getByRole('heading', { level: 3 })
-  await expect(titles).toHaveCount(5)
-  await page.getByRole('button', { name: 'Hackathons' }).click()
-  await expect(titles).toHaveCount(2)
-  await page.getByRole('button', { name: 'All' }).click()
-
-  // No accents, no capitals, one letter at a time.
-  const search = page.getByRole('searchbox', { name: 'Search events and hackathons' })
-  await search.pressSequentially('κυψελη')
-  await expect(titles).toHaveText(['Ταινίες μικρού μήκους σε ταράτσα'])
-  await expect(search).toHaveValue('κυψελη')
-  await expect(page.getByText('1 result')).toBeAttached()
-  await titles.getByRole('link').click()
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Ταινίες μικρού μήκους σε ταράτσα')
-  await expect(page.getByRole('link', { name: 'Opportunities', exact: true }).and(page.locator('[aria-current=page]'))).toBeVisible()
-  await page.locator('main').getByRole('link', { name: 'Opportunities' }).click()
-  await expect(search).toHaveValue('κυψελη')
-  await expect(titles).toHaveCount(1)
-
-  await search.fill('nothing like this')
-  await page.getByRole('button', { name: 'Clear search and filters' }).click()
-  await expect(search).toHaveValue('')
-  await expect(titles).toHaveCount(5)
-  await page.getByRole('checkbox', { name: 'Free' }).check()
-  await expect(titles).toHaveCount(2)
-  await page.getByRole('checkbox', { name: 'Free' }).uncheck()
-  await page.getByRole('checkbox', { name: 'Online' }).check()
-  await expect(titles).toHaveText(['Ανοιχτά δεδομένα για το κλίμα'])
-})
-
-test('the old addresses of events and hackathons still work', async ({ page }) => {
-  await page.goto('/hackathons')
-  await expect(page).toHaveURL('/opportunities?show=hackathons')
-  await expect(page.getByRole('button', { name: 'Hackathons' })).toHaveAttribute('aria-pressed', 'true')
-  await page.goto('/events')
-  await expect(page.getByRole('heading', { level: 3 })).toHaveCount(3)
 })
 
 test('a project page never calls an unsure date over, and says when there is no date', async ({ page }) => {
@@ -82,43 +37,7 @@ test('a project page never calls an unsure date over, and says when there is no 
   await expect(panel.getByText('No fixed date')).toBeVisible()
 })
 
-test('long-running events do not push what is next off home', async ({ page }) => {
-  const event = (id: string, starts: number, ends: number | null) => ({ id, title: id, starts: isoIn(starts), ends: ends && isoIn(ends) })
-  await page.route('**/api/hackathons', (r) => r.fulfill({ json: [] }))
-  await page.route('**/api/events', (r) => r.fulfill({ json: [...[1, 2, 3, 4, 5, 6].map((n) => event(`Exhibition ${n}`, -20, 40 + n)), event('Concert', 2, null)] }))
-  await page.goto('/')
-  await expect(page.getByRole('link', { name: 'Concert' })).toBeVisible()
-  await expect(page.getByRole('link', { name: /^Exhibition/ })).toHaveCount(2)
-})
-
-test('a day on home opens the calendar from the top on wide screens', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'phones go to that day in the list')
-  await page.setViewportSize({ width: 1100, height: 500 })
-  await page.goto('/')
-  const day = page.getByRole('link', { name: /: 1 deadline/ }).first()
-  await expect(day).toBeVisible()
-  await page.evaluate(() => window.scrollTo(0, 120))
-  await day.click()
-  await expect(page).toHaveURL(/\/calendar/)
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
-})
-
-test('joining a team on an opportunity asks who you are once, shows contacts, survives a reload, and can be undone', async ({ page }) => {
-  await page.goto('/hackathons/city-hack')
-  await page.getByRole('button', { name: 'Find a team' }).click()
-  await expect(page.getByText('sofia@example.com')).toHaveCount(0)
-  await page.getByRole('button', { name: /^Join: Σοφία/ }).click()
-  await page.getByLabel('Your name').fill('Test')
-  await expect(page.getByLabel('How they can reach you')).toHaveValue('p3000000@aueb.gr')
-  await page.getByRole('button', { name: 'Join' }).click()
-  await expect(page.getByRole('link', { name: 'sofia@example.com' })).toBeVisible()
-  await page.reload()
-  await expect(page.getByRole('link', { name: 'sofia@example.com' })).toBeVisible()
-  await page.getByRole('button', { name: 'Leave' }).click()
-  await expect(page.getByRole('button', { name: /^Join: Σοφία/ })).toBeVisible()
-})
-
-test('a project page: what cue can prove, one quote with its link, the sources, and only links to copy when hosted', async ({ page }) => {
+test('a project page: what cue can prove, one quote with its link, the sources, and links to copy', async ({ page }) => {
   const enriched = {
     ...project('Real project', 4),
     obligation: 'required',
@@ -139,8 +58,6 @@ test('a project page: what cue can prove, one quote with its link, the sources, 
   await expect(page.getByRole('heading', { name: 'Sources on Moodle' })).toBeVisible()
   await expect(page.getByRole('link', { name: /Brief\.pdf \(Brief · File\)/ })).toHaveAttribute('href', 'https://example.com/brief.pdf')
   for (const gone of ['An AI retelling of the brief', 'An AI rule']) await expect(page.getByText(gone)).toHaveCount(0)
-  // Hosted cue cannot hide: only local cue keeps the list.
-  await expect(page.getByRole('button', { name: 'Not a project' })).toHaveCount(0)
 
   await page.evaluate(() => {
     const copied: string[] = []
@@ -173,55 +90,11 @@ test('a project page: what cue can prove, one quote with its link, the sources, 
   await expect(page.getByText("Couldn't copy. Download the .md file instead.")).toBeVisible()
 })
 
-test('local cue: Copy for AI copies the pack, and "Not a project" hides at once, with Undo', async ({ page }) => {
-  await page.route(/\/api\/status(\?.*)?$/, (r) => r.fulfill({ json: localStatus(new Date()) }))
-  const pack = { project_id: 'db-shop', course_id: 901, markdown: '# The pack\n', sources: [] }
-  const stats = { chars: 11, approx_tokens: 12_400, files_full: 2, files_excerpted: 1, files_unreadable: 0, announcements: 4, other_links: 3, truncated: false }
-  await page.route('**/api/projects/db-shop/pack', (r) => r.fulfill({ json: { ...pack, stats } }))
-  const calls: string[] = []
-  let hidden = false
-  await page.route('**/api/projects/db-shop/hide', (r) => {
-    const method = r.request().method()
-    calls.push(`${method} ${r.request().headers()['x-cue-request']}`)
-    hidden = method === 'POST'
-    return r.fulfill({ json: { id: 'db-shop', hidden } })
-  })
-  const shop = { id: 'db-shop', title: 'Βάση δεδομένων για ένα μικρό κατάστημα', course: { id: 901, shortname: 'SampleDB', fullname: 'Βάσεις Δεδομένων' } }
-  await page.route('**/api/hidden', (r) => r.fulfill({ json: hidden ? [shop] : [] }))
-
-  await page.goto('/projects/db-shop')
-  await expect(page.getByText('3 files, 4 announcements, about 12K tokens')).toBeVisible()
-  await page.evaluate(() => {
-    const copied: string[] = []
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: (text: string) => Promise.resolve(void copied.push(text)) },
-    })
-    Object.assign(window, { copiedMarkdown: copied })
-  })
-  await page.getByRole('button', { name: 'Copy for AI' }).click()
-  await expect(page.getByText('Copied. Paste it into your chatbot.')).toBeVisible()
-  expect(await page.evaluate(() => (window as unknown as { copiedMarkdown: string[] }).copiedMarkdown)).toEqual(['# The pack\n'])
-
-  await page.getByRole('button', { name: 'Not a project' }).click()
-  await expect(page).toHaveURL(/\/projects$/)
-  const row = page.getByRole('link', { name: shop.title })
-  await expect(row).toHaveCount(0)
-  await expect(page.getByText(`Hidden: ${shop.title}`)).toBeVisible()
-  await expect(page.getByText('Hidden by you (1)')).toBeVisible()
-  await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(row).toBeVisible()
-  await expect(page.getByText('Hidden by you (1)')).toHaveCount(0)
-  expect(calls).toEqual(['POST 1', 'DELETE 1'])
-})
-
-test('course filter hides courses across pages, persists across reload, handles past-only courses and empty fortnight', async ({ page }) => {
+test('course filter hides courses across pages, persists across reload, and handles past-only courses', async ({ page }) => {
   const withProject = { course: { id: 10, shortname: 'ManIntro', fullname: 'Εισαγωγή στο Μάνατζμεντ' }, generated: '', errors: [], open_questions: [], projects: [{ ...project('Group essay', 0), deadlines: [{ what: 'Final', due: null, due_text: 'Evening of exam day', status: 'tentative', sources: [] }] }] }
   const pastOnly = { course: { id: 12, shortname: 'OldCourse', fullname: 'Παλιό Μάθημα' }, generated: '', errors: [], open_questions: [], projects: [project('Finished lab', -10)] }
   const noProject = { course: { id: 11, shortname: 'MathI', fullname: 'Μαθηματικά Ι' }, generated: '', errors: [], open_questions: [], projects: [] }
   await serve(page, [withProject, pastOnly, noProject])
-  await page.route('**/api/events', (r) => r.fulfill({ json: [] }))
-  await page.route('**/api/hackathons', (r) => r.fulfill({ json: [] }))
   await page.route('**/api/changes*', (r) =>
     r.fulfill({
       json: [
@@ -230,8 +103,6 @@ test('course filter hides courses across pages, persists across reload, handles 
     }),
   )
   await page.goto('/')
-  // No dated items in the next 14 days -> no empty fortnight grid.
-  await expect(page.getByRole('region', { name: 'The next two weeks' })).toHaveCount(0)
   // Only truly zero-project courses show under "No project to hand in", never past-only courses.
   await expect(page.getByText('No project to hand in: Μαθηματικά Ι')).toBeVisible()
   await expect(page.getByText(/Παλιό Μάθημα/)).toHaveCount(0)
@@ -241,7 +112,7 @@ test('course filter hides courses across pages, persists across reload, handles 
   await page.getByRole('button', { name: 'Εισαγωγή στο Μάνατζμεντ' }).click()
   await expect(page.getByRole('link', { name: 'Group essay' })).toHaveCount(0)
 
-  // Persists across reload and filters Home, Changes, and Calendar with a CourseFilterBanner.
+  // Persists across reload and filters Home and Changes with a CourseFilterBanner.
   await page.reload()
   await expect(page.getByRole('link', { name: 'Group essay' })).toHaveCount(0)
   await page.goto('/')
@@ -320,10 +191,10 @@ test('a failed load says so and can be retried; a failed refresh keeps what was 
 
 test('fits narrow screens in Greek, the longer language', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('cue.lang', '"el"'))
-  // 640, 768 and 1024 are where the top bar gains the icons, the account link and the download button.
+  // 640, 768 and 1024 are where the top bar gains the icons and the download button.
   for (const width of [320, 640, 768, 1024]) {
     await page.setViewportSize({ width, height: 640 })
-    for (const path of ['/', '/projects', '/projects/db-shop', '/changes', '/opportunities', '/hackathons/city-hack', '/calendar', '/login', '/account']) {
+    for (const path of ['/', '/projects', '/projects/db-shop', '/changes']) {
       await page.goto(path)
       await expect(page.locator('h1')).toBeAttached()
       await page.evaluate(() => document.fonts.ready)
@@ -336,29 +207,10 @@ test('with no data at all, every page says so and invents nothing', async ({ pag
   await page.route('**/api/**', (r) => r.fulfill({ status: 404, json: {} }))
   await page.goto('/')
   await expect(page.getByRole('heading', { level: 3 })).toHaveCount(0)
-  for (const text of ["Your courses aren't connected yet.", 'No events or hackathons right now.'])
-    await expect(page.getByText(text)).toBeVisible()
-  await expect(page.getByText('Nothing to hand in.')).toHaveCount(0)
-  await page.goto('/opportunities')
-  await expect(page.getByText('No events or hackathons right now.')).toBeVisible()
-  // The search is there before there is anything to find, and does not blame your words for it.
-  await page.getByRole('searchbox').fill('jazz')
-  await expect(page.getByText('No events or hackathons right now.')).toBeVisible()
-  await page.getByRole('link', { name: 'Calendar' }).click()
   await expect(page.getByText("Your courses aren't connected yet.")).toBeVisible()
-  await expect(page.locator('main a.entry')).toHaveCount(0)
-})
-
-test('broken events never take the deadlines down with them', async ({ page }) => {
-  await serve(page, [course([project('Still here', 4)])])
-  await page.route('**/api/events', (r) => r.fulfill({ json: [null, { id: 'a', title: 'No start' }, { id: 'b', title: 'Good one', starts: isoIn(2) }] }))
-  await page.route('**/api/hackathons', (r) => r.fulfill({ status: 500 }))
-  await page.goto('/')
-  await expect(page.getByRole('link', { name: 'Still here' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Good one' })).toBeVisible()
-  await expect(page.getByText("Some events couldn't be read.")).toBeVisible()
-  await expect(page.getByText("Some hackathons couldn't be read.")).toBeVisible()
-  await expect(page.getByText('No events or hackathons right now.')).toHaveCount(0)
+  await expect(page.getByText('Nothing to hand in.')).toHaveCount(0)
+  await page.goto('/projects')
+  await expect(page.getByText("Your courses aren't connected yet.")).toBeVisible()
 })
 
 // Overlapping page transitions once crashed the tab here.

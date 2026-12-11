@@ -41,13 +41,13 @@ export function Group({ name, children }: { name: ReactNode; children: ReactNode
   )
 }
 
-export function Rows({ items, details = false, compact = false }: { items: Item[]; details?: boolean; compact?: boolean }) {
+export function Rows({ items, compact = false }: { items: Item[]; compact?: boolean }) {
   // Keep vertical alignment across a compact list: only show tiles when at least one row has a date.
   const showTile = !compact || items.some((i) => i.next !== null)
   return (
     <ul className="rows">
       {items.map((item) => (
-        <ItemRow key={item.id} item={item} details={details} compact={compact} showTile={showTile} />
+        <ItemRow key={item.id} item={item} compact={compact} showTile={showTile} />
       ))}
     </ul>
   )
@@ -56,13 +56,13 @@ export function Rows({ items, details = false, compact = false }: { items: Item[
 /** Date, what it is, what happens then, how long is left: always in that order, always in line.
  *  `compact` (used on Home) trims verbose undated phrasing down to two calm, scannable lines while
  *  preserving milestone names and unsure-date warnings whenever a date is shown. */
-function ItemRow({ item, details, compact, showTile }: { item: Item; details: boolean; compact: boolean; showTile: boolean }) {
+function ItemRow({ item, compact, showTile }: { item: Item; compact: boolean; showTile: boolean }) {
   const t = useText()
   const { now, isNew } = useApp()
   const moving = useMoving(item)
   const { pathname, search } = useLocation()
   const hasDate = item.next !== null
-  const what = item.over || !hasDate ? null : nextLabel(item, t)
+  const what = item.over || !hasDate ? null : nextLabel(item)
   // Only flag "may change" on rows that actually show a date (or changed/unverified status),
   // avoiding repetitive boxes on every undated exam-period project.
   const rawFlag = !item.over && item.deadline ? warning(item.deadline, t) : ''
@@ -70,9 +70,8 @@ function ItemRow({ item, details, compact, showTile }: { item: Item; details: bo
   // The teacher's own words when there are any: "the day of the exam" says more than a date cue made up.
   const at = item.deadline?.due_text.trim() || (hasDate ? dayAndTime(item.next!, t.locale) : item.deadline?.due || t.noDate)
   const left = timeLeft(item, now, t)
-  const summary = item.section === 'events' ? item.event.summary : item.section === 'hackathons' ? item.hackathon.summary : ''
-  const obligation = item.section === 'projects' && item.project.obligation && item.project.obligation !== 'unclear' ? item.project.obligation : null
-  const kind = item.section === 'projects' ? t.workMode[workMode(item.project)] : ''
+  const obligation = item.project.obligation && item.project.obligation !== 'unclear' ? item.project.obligation : null
+  const kind = t.workMode[workMode(item.project)]
 
   if (compact) {
     return (
@@ -86,17 +85,8 @@ function ItemRow({ item, details, compact, showTile }: { item: Item; details: bo
           </h3>
           <p className="row-facts">
             {isNew(item) && <NewMark />}
-            {item.section === 'projects' ? (
-              <>
-                {obligation && <span className={`pill pill-${obligation}`}>{t.obligation[obligation]}</span>}
-                <span>{courseName(item.context, t.locale)}</span>
-              </>
-            ) : (
-              <>
-                <span className="text-ink">{item.section === 'events' ? t.event : t.hackathon}</span>
-                {item.context && <span>{item.context}</span>}
-              </>
-            )}
+            {obligation && <span className={`pill pill-${obligation}`}>{t.obligation[obligation]}</span>}
+            <span>{courseName(item.context, t.locale)}</span>
           </p>
         </div>
         <p className="row-compact-when">
@@ -117,23 +107,11 @@ function ItemRow({ item, details, compact, showTile }: { item: Item; details: bo
             {item.title}
           </Link>
         </h3>
-        {details && summary && <p className="row-summary">{summary}</p>}
         <p className="row-facts">
           {isNew(item) && <NewMark />}
-          {item.section === 'projects' ? (
-            <>
-              {obligation && <span className={`pill pill-${obligation}`}>{t.obligation[obligation]}</span>}
-              {kind && <span className="text-ink">{kind}</span>}
-              <span>{courseName(item.context, t.locale)}</span>
-            </>
-          ) : (
-            <>
-              <span className="text-ink">{item.section === 'events' ? t.event : t.hackathon}</span>
-              {item.context && <span>{item.context}</span>}
-              {details && item.section === 'events' && item.event.price && <span>{item.event.price}</span>}
-              {details && item.section === 'hackathons' && item.hackathon.prize && <span>{item.hackathon.prize}</span>}
-            </>
-          )}
+          {obligation && <span className={`pill pill-${obligation}`}>{t.obligation[obligation]}</span>}
+          {kind && <span className="text-ink">{kind}</span>}
+          <span>{courseName(item.context, t.locale)}</span>
         </p>
       </div>
       <p className="row-when">

@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-10T14:00:00+02:00",
+  "academic_year": "2026-2027",
+  "source_status": {
+    "state": "ok",
+    "last_successful_moodle_check": "2026-12-10T13:58:00+02:00"
+  },
+  "items": [
+    {
+      "id": "moodle:discussion:9001",
+      "source": "moodle",
+      "course": {
+        "id": 901,
+        "name": "Βάσεις Δεδομένων"
+      },
+      "kind": "announcement",
+      "title": "Αλλαγή αίθουσας για το εργαστήριο",
+      "summary_el": "Το εργαστήριο της Τρίτης γίνεται σε άλλη αίθουσα αυτή την εβδομάδα.",
+      "summary_en": "This week's Tuesday lab is in a different room.",
+      "published": "2026-12-07T10:15:00+02:00",
+      "modified": "2026-12-07T10:15:00+02:00",
+      "deadline": null,
+      "deadline_origin": null,
+      "deadline_evidence": null,
+      "action_required": false,
+      "link": "https://edu.dmst.aueb.gr/mod/forum/discuss.php?d=9001",
+      "attachments": [],
+      "content_hash": "sha256:c109d987d0ccb6be933741d397bfd6f3b5dbf287a3c985d85031c277a2a618ea"
+    },
+    {
+      "id": "moodle:cmid:9101",
+      "source": "moodle",
+      "course": {
+        "id": 901,
+        "name": "Βάσεις Δεδομένων"
+      },
+      "kind": "project",
+      "title": "Ομαδική εργασία: βάση για ένα μικρό κατάστημα",
+      "summary_el": "Ομαδική εργασία 3-4 ατόμων: σχεδιασμός και υλοποίηση βάσης. Παράδοση αναφοράς PDF στο eduportal.",
+      "summary_en": "Group project for 3-4 people: design and build a database. Hand in a PDF report on eduportal.",
+      "published": "2026-11-20T12:00:00+02:00",
+      "modified": "2026-12-01T09:30:00+02:00",
+      "deadline": "2027-01-15T23:59:00+02:00",
+      "deadline_origin": "inferred_pdf",
+      "deadline_evidence": {
+        "quote": "Η παράδοση της εργασίας γίνεται έως 15/1/2027.",
+        "page": 2,
+        "source_id": "moodle:file:9101:/:ekfonisi.pdf"
+      },
+      "action_required": true,
+      "link": "https://edu.dmst.aueb.gr/mod/resource/view.php?id=9101",
+      "attachments": [
+        "ekfonisi.pdf"
+      ],
+      "content_hash": "sha256:82521f10752d94d95111775b12c8d89b840234c1417cbce7eb9d09887f35967b"
+    },
+    {
+      "id": "moodle:assign:9201",
+      "source": "moodle",
+      "course": {
+        "id": 903,
+        "name": "Στατιστική Ι"
+      },
+      "kind": "deadline",
+      "title": "Δεύτερη σειρά ασκήσεων",
+      "summary_el": "Ατομική σειρά ασκήσεων, υποβολή σε ένα PDF.",
+      "summary_en": "Individual exercise set, handed in as one PDF.",
+      "published": "2026-11-28T08:00:00+02:00",
+      "modified": "2026-11-28T08:00:00+02:00",
+      "deadline": "2026-12-18T23:59:00+02:00",
+      "deadline_origin": "moodle",
+      "deadline_evidence": null,
+      "action_required": true,
+      "link": "https://edu.dmst.aueb.gr/mod/assign/view.php?id=9201",
+      "attachments": [],
+      "content_hash": "sha256:4cc29b6bcd9908e53aec64c913c9fd8b31f4f5ce07f907a9f6c5573d326d37af"
+    }
+  ]
+}

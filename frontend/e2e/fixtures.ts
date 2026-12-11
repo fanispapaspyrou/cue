@@ -1,8 +1,7 @@
 /** For tests only: made-up data in the API's shapes, dated relative to a given day. The app never
  *  imports this file. */
-import { projectItem } from '../src/feed'
 import { athensWall, DAY, formatWall } from '../src/time'
-import type { AthensEvent, ChangeEvent, Course, Group, Hackathon, Source, Status } from '../src/types'
+import type { ChangeEvent, Course, Source, Status } from '../src/types'
 
 function clock(date: Date) {
   const wall = athensWall(date)
@@ -31,17 +30,8 @@ const src = (title: string, page: number, quote: string, date: number, more: Par
   ...more,
 })
 
-/** The brief of the database project, as `cue fetch` saves it: serve-data.ts writes it as a course
- *  file so `cue serve` can build its Copy for AI pack. */
+/** The brief of the database project on (made-up) Moodle. */
 export const BRIEF_URL = 'https://moodle.example/pluginfile.php/1/mod_resource/content/1/brief.md'
-export const BRIEF_TEXT = [
-  '# Βάση δεδομένων για ένα μικρό κατάστημα',
-  '',
-  'Η εργασία είναι υποχρεωτική για την επιτυχή ολοκλήρωση του μαθήματος.',
-  'Οι ομάδες αποτελούνται από 3 έως 4 άτομα. Ατομικές εργασίες δεν γίνονται δεκτές.',
-  'Η υποβολή γίνεται ηλεκτρονικά στο eduportal από ένα μόνο μέλος.',
-  'Η αναφορά παραδίδεται σε μορφή PDF και δεν ξεπερνά τις 15 σελίδες.',
-].join('\n')
 
 export function testCourses(date: Date): Course[] {
   const { iso, greek, ago } = clock(date)
@@ -136,35 +126,6 @@ export function testCourses(date: Date): Course[] {
   ]
 }
 
-export function testEvents(date: Date): AthensEvent[] {
-  const { iso, ago, next } = clock(date)
-  return [
-    { id: 'night-museums', title: 'Νύχτα ανοιχτών μουσείων', summary: 'Δώδεκα μουσεία του κέντρου μένουν ανοιχτά ως τα μεσάνυχτα, με ξεναγήσεις από φοιτητές.', starts: iso(next(6), '19:00'), ends: iso(next(6), '23:59'), place: 'Κέντρο της Αθήνας', price: 'Δωρεάν', url: '', announced: ago(12) },
-    { id: 'rooftop-cinema', title: 'Ταινίες μικρού μήκους σε ταράτσα', summary: 'Εννέα μικρές ταινίες νέων σκηνοθετών. Φέρε μπουφάν.', starts: iso(next(6) + 6, '20:30'), ends: null, place: 'Κυψέλη', price: '4 € με φοιτητικό πάσο', url: '', announced: ago(2) },
-    { id: 'winter-run', title: 'Χειμωνιάτικος δρόμος 5 χλμ.', summary: 'Τρέξιμο ή περπάτημα γύρω από το Πεδίον του Άρεως, χωρίς χρονόμετρο.', starts: iso(next(0) + 14, '10:00'), ends: null, place: 'Πεδίον του Άρεως', price: 'Δωρεάν, με δήλωση', url: '', announced: ago(15) },
-  ]
-}
-
-export function testHackathons(date: Date): Hackathon[] {
-  const { iso, ago, next } = clock(date)
-  const friday = next(5) + 14
-  return [
-    { id: 'city-hack', title: 'Hackathon για την πόλη', summary: 'Σαράντα οκτώ ώρες για μια ιδέα που κάνει τη ζωή στην Αθήνα πιο εύκολη. Δεν χρειάζεται να ξέρεις προγραμματισμό.', apply_by: iso(8, '23:59'), starts: iso(friday, '17:00'), ends: iso(friday + 2, '18:00'), place: 'Γκάζι', team: '3 έως 5 άτομα', prize: '3.000 €', url: '', announced: ago(3) },
-    { id: 'green-data', title: 'Ανοιχτά δεδομένα για το κλίμα', summary: 'Μία μέρα με πραγματικά δεδομένα ενέργειας. Οι μέντορες βοηθούν από το μηδέν.', apply_by: iso(27), starts: iso(friday + 21, '09:30'), ends: iso(friday + 21, '21:00'), place: 'Online', team: '2 έως 4 άτομα', prize: 'Πρακτική άσκηση', url: '', announced: ago(10) },
-  ]
-}
-
-export function testGroups(date: Date): Group[] {
-  const [shop, plan] = testCourses(date).map((c) => projectItem(c.projects[0]!, c, 0).id)
-  return [
-  { id: 'g1', item_id: shop!, people: [{ name: 'Μαρία', contact: 'maria@example.com' }, { name: 'Νίκος', contact: 'nikos@example.com' }], note: 'Ψάχνουμε ένα ή δύο άτομα. Βρισκόμαστε Τρίτες μετά τις 3.' },
-  { id: 'g2', item_id: shop!, people: [{ name: 'Ελένη', contact: 'eleni@example.com' }], note: 'Ξέρω SQL, ψάχνω ομάδα που ξεκινά νωρίς.' },
-  { id: 'g3', item_id: plan!, people: [{ name: 'Άρης', contact: 'aris@example.com' }, { name: 'Ιωάννα', contact: 'ioanna@example.com' }], note: 'Έχουμε ιδέα για προϊόν. Θέλουμε δύο ακόμα.' },
-  { id: 'g4', item_id: 'night-museums', people: [{ name: 'Δανάη', contact: 'danae@example.com' }, { name: 'Πέτρος', contact: 'petros@example.com' }], note: 'Ξεκινάμε στις 7 από το Μοναστηράκι.' },
-  { id: 'g5', item_id: 'city-hack', people: [{ name: 'Σοφία', contact: 'sofia@example.com' }], note: 'Κάνω σχεδιασμό. Ψάχνω κάποιον που γράφει κώδικα.' },
-]
-}
-
 /** The change log: two project changes this week, one last month, and Moodle's own changes. */
 export function testChanges(date: Date): ChangeEvent[] {
   const { iso } = clock(date)
@@ -185,41 +146,4 @@ export function testChanges(date: Date): ChangeEvent[] {
 export function testStatus(date: Date): Status {
   const at = new Date(date.getTime() - 10 * 60_000).toISOString()
   return { last_check: at, last_attempt: at, last_result: 'ok' }
-}
-
-/** What local `cue serve` can do that hosted cue cannot. */
-export function localStatus(date: Date): Status {
-  return { ...testStatus(date), capabilities: { pack: true, hide: true } }
-}
-
-/** Fake Supabase config & session for tests only (never hits the network). */
-export const TEST_SUPABASE_URL = 'https://supabase.test'
-export const TEST_SUPABASE_KEY = 'sb_publishable_test'
-export const TEST_ACCESS_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJlbWFpbCI6InAzMDAwMDAwQGF1ZWIuZ3IifQ.fake'
-export const SUPABASE_STORAGE_KEY = 'cue.supabase.auth'
-
-export function fakeSupabaseUser(email = 'p3000000@aueb.gr') {
-  return {
-    id: '00000000-0000-0000-0000-000000000001',
-    aud: 'authenticated',
-    role: 'authenticated',
-    email,
-    email_confirmed_at: '2026-12-01T10:00:00Z',
-    app_metadata: { provider: 'email', providers: ['email'] },
-    user_metadata: {},
-    created_at: '2026-12-01T10:00:00Z',
-    updated_at: '2026-12-01T10:00:00Z',
-  }
-}
-
-export function fakeSupabaseSession(email = 'p3000000@aueb.gr', token = TEST_ACCESS_TOKEN) {
-  const now = Math.floor(Date.now() / 1000)
-  return {
-    access_token: token,
-    refresh_token: 'fake-refresh-token',
-    expires_in: 86_400,
-    expires_at: now + 86_400,
-    token_type: 'bearer',
-    user: fakeSupabaseUser(email),
-  }
 }

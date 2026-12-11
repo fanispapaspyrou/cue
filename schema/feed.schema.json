@@ -1,0 +1,343 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fanispapaspyrou/cue/schema/feed.schema.json",
+  "title": "cue feed, schema_version 1",
+  "description": "What Muse POSTs to /api/feed. Summaries and links only: never full announcement text, files, names, emails, phone numbers, grades or submission status. Every object is closed (additionalProperties: false), so a raw body or a token field is rejected. Times are ISO 8601 with the Europe/Athens offset (+02:00 or +03:00).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "academic_year",
+    "source_status",
+    "items"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "$ref": "#/$defs/athensTime",
+      "description": "When Muse built this feed. The server rejects a feed that is not newer than the stored one (409)."
+    },
+    "academic_year": {
+      "type": "string",
+      "pattern": "^20[0-9]{2}-20[0-9]{2}$",
+      "description": "For example 2026-2027. The server checks that the second year is the first plus one."
+    },
+    "source_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "last_successful_moodle_check"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "ok",
+            "partial",
+            "failed"
+          ],
+          "description": "partial: some courses or forums could not be read; their old items are kept."
+        },
+        "last_successful_moodle_check": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/athensTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 300,
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "athensTime": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](\\.[0-9]+)?\\+0[23]:00$"
+    },
+    "shortText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\n\\r]*$"
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "course",
+        "kind",
+        "title",
+        "summary_el",
+        "summary_en",
+        "published",
+        "modified",
+        "deadline",
+        "deadline_origin",
+        "deadline_evidence",
+        "action_required",
+        "link",
+        "attachments",
+        "content_hash"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^moodle:((discussion|post|assign|cmid|event):[0-9]+|file:[0-9]+:/[^:]*:[^:/]+)$",
+          "description": "Stable and namespaced. A file: moodle:file:<cmid>:<path>:<name>, path starting with /."
+        },
+        "source": {
+          "const": "moodle"
+        },
+        "course": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Moodle course id."
+            },
+            "name": {
+              "$ref": "#/$defs/shortText",
+              "description": "Course name as on Moodle, Greek kept, HTML entities decoded."
+            }
+          }
+        },
+        "kind": {
+          "enum": [
+            "announcement",
+            "project",
+            "deadline"
+          ]
+        },
+        "title": {
+          "$ref": "#/$defs/shortText",
+          "description": "Short. No personal names."
+        },
+        "summary_el": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "A short summary in Greek, not the original text. No names."
+        },
+        "summary_en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "The same summary in English."
+        },
+        "published": {
+          "$ref": "#/$defs/athensTime"
+        },
+        "modified": {
+          "$ref": "#/$defs/athensTime"
+        },
+        "deadline": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/athensTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deadline_origin": {
+          "enum": [
+            "moodle",
+            "inferred_text",
+            "inferred_pdf",
+            null
+          ],
+          "description": "moodle: a date field Moodle supplies. inferred_*: read from text or a PDF; the page labels it unconfirmed and shows the quote."
+        },
+        "deadline_evidence": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "quote",
+                "page",
+                "source_id"
+              ],
+              "properties": {
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300,
+                  "description": "The exact words that give the date."
+                },
+                "page": {
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "PDF page, null for text."
+                },
+                "source_id": {
+                  "type": "string",
+                  "pattern": "^moodle:",
+                  "description": "The id of the item or file the quote is from."
+                }
+              }
+            }
+          ]
+        },
+        "action_required": {
+          "type": "boolean"
+        },
+        "link": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 500,
+          "pattern": "^https://edu\\.dmst\\.aueb\\.gr/(?![wW][eE][bB][sS][eE][rR][vV][iI][cC][eE]/)(?![pP][lL][uU][gG][iI][nN][fF][iI][lL][eE]\\.)(?!.*[?&;#]([wW][sS]|[pP][rR][iI][vV][aA][tT][eE])?[tT][oO][kK][eE][nN]=)[^\\s]*$",
+          "description": "A Moodle page on the allowed host: no download URL (webservice/, pluginfile.php), no token parameter in any letter case, no spaces."
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/shortText"
+          },
+          "description": "Sanitised file names only, never file contents or download URLs."
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "sha256 of the item as canonical JSON without content_hash: keys sorted, no whitespace, UTF-8, non-ASCII characters not escaped (Python: json.dumps(item, sort_keys=True, separators=(',', ':'), ensure_ascii=False)). The server recomputes it."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "deadline": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "deadline_origin": {
+                "const": null
+              },
+              "deadline_evidence": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "deadline_origin": {
+                "enum": [
+                  "moodle",
+                  "inferred_text",
+                  "inferred_pdf"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "deadline_origin": {
+                "enum": [
+                  "inferred_text",
+                  "inferred_pdf"
+                ]
+              }
+            },
+            "required": [
+              "deadline_origin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "deadline_evidence": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "deadline_origin": {
+                "const": "inferred_pdf"
+              }
+            },
+            "required": [
+              "deadline_origin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "deadline_evidence": {
+                "properties": {
+                  "page": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "deadline_origin": {
+                "const": "inferred_text"
+              }
+            },
+            "required": [
+              "deadline_origin"
+            ]
+          },
+          "then": {
+            "properties": {
+              "deadline_evidence": {
+                "properties": {
+                  "page": {
+                    "type": "null"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,51 +1,29 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { loadData, readEvent, UnauthorizedError } from './load'
+import { loadData, readChange } from './load'
 
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('refuses what cannot be shown, and repairs the rest', () => {
-  for (const bad of [null, 'x', 3, {}, { id: 'a', title: 't' }, { id: 'a', title: 't', starts: 20261205 }, { id: 'a', title: 't', starts: 'soon' }])
-    expect(readEvent(bad)).toBeNull()
-  expect(readEvent({ id: 'a', title: 't', starts: '2026-12-20', ends: '2026-12-02', place: { x: 1 }, announced: 'x' })).toEqual({
-    id: 'a', title: 't', starts: '2026-12-20', ends: null, summary: '', place: '', price: '', url: '', announced: 0,
-  })
+it('refuses a change that cannot be shown', () => {
+  for (const bad of [null, 'x', 3, {}, { id: 'a', kind: 'k' }, { id: 'a', kind: 'k', detected: 'soon' }]) expect(readChange(bad)).toBeNull()
 })
 
-it('sends the bearer token on every /api call and throws UnauthorizedError on 401', async () => {
-  const seen: Array<{ url: string; auth: string | null }> = []
+it('asks for courses, changes and status, and keeps old changes when that list fails', async () => {
+  const seen: string[] = []
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    vi.fn(async (input: string | URL | Request) => {
       const url = String(input)
-      const headers = new Headers(init?.headers)
-      seen.push({ url, auth: headers.get('authorization') })
+      seen.push(url)
       if (url.endsWith('/api/status')) return Response.json({ last_check: null, last_attempt: null, last_result: null })
+      if (url.includes('/api/changes')) return new Response('', { status: 500 })
       return Response.json([])
     }),
   )
-
-  await loadData(null, 'test-jwt-123')
-  expect(seen.map((s) => s.url).sort()).toEqual([
-    '/api/changes?since=30d',
-    '/api/courses',
-    '/api/events',
-    '/api/groups',
-    '/api/hackathons',
-    '/api/status',
-  ])
-  for (const call of seen) expect(call.auth).toBe('Bearer test-jwt-123')
-
-  // Without a token (local `cue serve`), no Authorization header is sent.
-  seen.length = 0
-  await loadData(null)
-  for (const call of seen) expect(call.auth).toBeNull()
-
-  // A 401 surfaces as UnauthorizedError so the app clears the session.
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => new Response(JSON.stringify({ detail: 'sign-in required' }), { status: 401 })),
-  )
-  await expect(loadData(null, 'expired-jwt')).rejects.toBeInstanceOf(UnauthorizedError)
+  const old = { id: 'c1', detected: '2026-12-01T10:00:00+02:00', category: 'raw' as const, kind: 'file_added', title: '', summary: '', source: { source_id: '', title: '', url: '' }, before: null, after: null, course: { id: 1, shortname: 'x' } }
+  const data = await loadData({ courses: [], changes: [old], status: null, problems: [] })
+  expect(seen.toSorted()).toEqual(['/api/changes?since=30d', '/api/courses', '/api/status'])
+  expect(data.changes).toEqual([old])
+  expect(data.problems).toEqual(['changes'])
 })

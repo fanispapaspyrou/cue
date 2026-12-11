@@ -76,32 +76,6 @@ export interface Project {
   conflicts?: string[]
 }
 
-/** `GET /api/projects/{id}/pack` (local `cue serve` only). */
-export interface PackResponse {
-  project_id: string
-  course_id: number
-  markdown: string
-  stats: {
-    chars: number
-    approx_tokens: number
-    files_full: number
-    files_excerpted: number
-    files_unreadable: number
-    announcements: number
-    other_links: number
-    truncated: boolean
-  }
-  sources: { source_id: string; title: string; url: string; mode: 'full' | 'excerpt' | 'unreadable' | 'announcement' }[]
-}
-
-/** `GET /api/hidden`: projects the student marked "Not a project". Title and course are null once
- *  no extraction lists the project any more. */
-export interface HiddenProject {
-  id: string
-  title: string | null
-  course: { id: number; shortname: string; fullname: string } | null
-}
-
 export interface Course {
   course: { id: number; shortname: string; fullname: string }
   generated: string
@@ -131,47 +105,4 @@ export interface Status {
   last_check: string | null
   last_attempt: string | null
   last_result: 'ok' | 'partial' | 'failed' | null
-  /** What this backend can do. Local `cue serve`: both. Hosted (no course text): neither.
-   *  Missing from older backends and saved copies: then neither. */
-  capabilities?: { pack: boolean; hide: boolean }
-}
-
-/** Proposed shapes: no backend produces these yet. */
-export interface AthensEvent {
-  id: string
-  title: string
-  summary: string
-  starts: string
-  ends: string | null
-  place: string
-  price: string
-  url: string
-  announced: number
-}
-
-export interface Hackathon {
-  id: string
-  title: string
-  summary: string
-  apply_by: string | null
-  starts: string
-  ends: string | null
-  place: string
-  team: string
-  prize: string
-  url: string
-  announced: number
-}
-
-export interface Person {
-  name: string
-  contact: string
-}
-
-/** People looking for others, for one project, event or hackathon. */
-export interface Group {
-  id: string
-  item_id: string
-  people: Person[]
-  note: string
 }

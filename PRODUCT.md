@@ -1,11 +1,14 @@
 # cue — Product & Design Direction
 
 ## Product identity
-**cue** is a **Semester Radar + AI Brief Pack** for AUEB DMST students.
-It does not try to replace a professor's Moodle PDF — it solves three recurring weekly problems reliably:
-1. **Course & Project Map:** Which of my courses have a project, is it required or optional, when/how do I hand it in, and where is the official brief on Moodle?
-2. **AI Starter Pack:** One-click **Copy for AI** packaging verified facts, deadlines, submission rules, and official Moodle links into a ready-to-paste brief for any AI chatbot.
-3. **Moodle Change Radar:** Deterministic tracking of every new file, replaced brief, edited announcement, and moved deadline — plus a unified **Opportunities** feed for Athens events and hackathons.
+**cue** is one calm page for DMST students of one year. It answers three questions every week:
+1. **What needs action?** Projects and deadlines first, soonest first, with Required / Optional when the course says so.
+2. **What is new in my courses?** Announcements, summarised in Greek and English, each linked to Moodle.
+3. **Can I trust this date?** A date read from a PDF or a post (not a Moodle date field) is marked
+   "unconfirmed" with the exact quote, and the page says when the data was last updated.
+
+The data comes from Muse (an agent that reads Moodle) through a validated feed. cue never hosts course
+files or full texts.
 
 ## Visual direction
 Calm, editorial, scannable clarity built for students with ADHD and anyone overwhelmed by scattered Moodle pages.

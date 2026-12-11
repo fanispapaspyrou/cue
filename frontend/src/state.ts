@@ -21,12 +21,6 @@ export interface AppState {
   toggleCourse: (courseId: number) => void
   showAllCourses: () => void
   toggleLang: () => void
-  /** "Not a project": gone from every list at once, with Undo. Needs `feed.capabilities.hide`. */
-  hideProject: (projectId: string, title: string) => void
-  /** Shows a hidden project again (Undo, or the hidden list on Projects). */
-  unhideProject: (projectId: string) => Promise<void>
-  /** Goes up on every hide and unhide, so the hidden list knows to read itself again. */
-  hiddenRevision: number
 }
 
 export const AppContext = createContext<AppState | null>(null)

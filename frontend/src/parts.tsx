@@ -2,11 +2,10 @@ import { CheckedAt, Freshness } from './changes'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useApp } from './state'
-import { courseName, type Section } from './feed'
+import { courseName } from './feed'
 import { askToInstall, installWay, useInstalled } from './install'
 import { say } from './note'
 import { useNotify } from './notify'
-import { useEmail } from './session'
 import { useDark } from './theme'
 import { useText } from './text'
 import { athensWall, exact } from './time'
@@ -25,9 +24,6 @@ export function Logo({ className }: { className: string }) {
 const tabIcons = {
   home: <path d="M4 11.5 12 4.5l8 7V20h-5.5v-5h-5v5H4Z" />,
   projects: <path d="M6 3.5h8.5L19 8v12.5H6ZM14 3.5V8.5h5M9.5 13h6M9.5 16.5h4" />,
-  // A ticket.
-  opportunities: <path d="M3.5 7h17v3.2a2 2 0 0 0 0 3.6V17h-17v-3.2a2 2 0 0 0 0-3.6ZM14.5 7v2M14.5 11v2M14.5 15v2" />,
-  calendar: <path d="M4 6h16v14.5H4ZM4 10.5h16M8.5 3.5V8M15.5 3.5V8" />,
 }
 
 function TabIcon({ of }: { of: keyof typeof tabIcons }) {
@@ -100,39 +96,9 @@ export function Stale({ className }: { className: string }) {
   )
 }
 
-function PersonIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4.5 20.5c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5" />
-    </svg>
-  )
-}
-
-/** Sign in, or your account. Signing in comes back to the page you were on. */
-export function Account({ className = '' }: { className?: string }) {
-  const t = useText()
-  const { pathname } = useLocation()
-  const [email] = useEmail()
-  return email ? (
-    <Link to="/account" viewTransition className={`tap ${className}`}>
-      <PersonIcon />
-      <span className="link max-sm:sr-only">{t.account}</span>
-    </Link>
-  ) : (
-    <Link to="/login" viewTransition state={{ from: pathname }} className={`tap ${className}`}>
-      <PersonIcon />
-      <span className="link max-sm:sr-only">{t.signIn}</span>
-    </Link>
-  )
-}
-
 const tabs = [
   { key: 'home', to: '/', on: /^\/$/ },
   { key: 'projects', to: '/projects', on: /^\/projects(\/|$)/ },
-  // Events and hackathons keep their own addresses, and both live under this tab.
-  { key: 'opportunities', to: '/opportunities', on: /^\/(opportunities|events|hackathons)(\/|$)/ },
-  { key: 'calendar', to: '/calendar', on: /^\/calendar$/ },
 ] as const
 
 /** Every page: the logo goes home, the tabs go everywhere else, and what is yours is on the right.
@@ -164,7 +130,6 @@ export function Page({ title, children }: { title: string; children: ReactNode }
           <Download className="sm:max-lg:hidden" />
           <BellButton />
           <ThemeButton />
-          <Account />
         </div>
       </header>
       <main tabIndex={-1} className="flex-1 overflow-x-clip px-(--gutter) pt-8 pb-20 outline-none sm:pt-12">
@@ -205,17 +170,12 @@ export function NewMark() {
 }
 
 /** What could not be read in a part, so a short list is never mistaken for the whole of it. */
-export function Incomplete({ section }: { section: Section }) {
+export function Incomplete() {
   const t = useText()
   const { feed, isCourseVisible } = useApp()
-  const lines =
-    section === 'projects'
-      ? (feed?.courses ?? [])
-          .filter((course) => course.incomplete && isCourseVisible(course.id))
-          .map((course) => t.incomplete(courseName(course.fullname, t.locale)))
-      : feed?.problems.includes(section)
-        ? [t.partMissing[section]]
-        : []
+  const lines = (feed?.courses ?? [])
+    .filter((course) => course.incomplete && isCourseVisible(course.id))
+    .map((course) => t.incomplete(courseName(course.fullname, t.locale)))
   return lines.map((line) => (
     <p key={line} role="status" className="notice mt-6">
       {line}
@@ -224,20 +184,12 @@ export function Incomplete({ section }: { section: Section }) {
 }
 
 /** Nothing ahead in a part. Only says so when everything in it was read. */
-export function Nothing({ section }: { section: Section | 'opportunities' }) {
+export function Nothing() {
   const t = useText()
   const { feed, isCourseVisible } = useApp()
   if (!feed) return null
-  const unread =
-    section === 'projects'
-      ? feed.courses.filter((c) => c.incomplete && isCourseVisible(c.id)).map((c) => c.fullname)
-      : feed.problems.filter((p) => p === section || (section === 'opportunities' && (p === 'events' || p === 'hackathons')))
-  if (unread.length > 0) return null
-  return (
-    <p className="mt-4 text-soft">
-      {section === 'projects' && !feed.connected ? t.notConnected : t.nothing[section]}
-    </p>
-  )
+  if (feed.courses.some((c) => c.incomplete && isCourseVisible(c.id))) return null
+  return <p className="mt-4 text-soft">{feed.connected ? t.nothing.projects : t.notConnected}</p>
 }
 
 /** Shown instead of content while loading or when loading failed. */

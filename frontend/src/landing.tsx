@@ -2,18 +2,15 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { askToInstall, installWay } from './install'
 import { Logo } from './parts'
-import { authEnabled, useSession } from './session'
 import { useApp } from './state'
 import { useText } from './text'
 
-/** The first visit: what cue is, and the two ways in. Public even when course data needs sign-in. */
+/** The first visit: what cue is, and the two ways in. */
 export function Landing() {
   const t = useText()
   const { toggleLang } = useApp()
-  const session = useSession()
   const navigate = useNavigate()
   const [byHand, setByHand] = useState(false)
-  const needsSignIn = authEnabled && !session.token
 
   return (
     <main tabIndex={-1} className="flex min-h-dvh flex-col px-(--gutter) pt-4 pb-6 outline-none sm:pb-10">
@@ -36,13 +33,7 @@ export function Landing() {
             <button
               type="button"
               className="link min-h-11 text-lg font-semibold whitespace-nowrap"
-              onClick={() =>
-                void navigate(needsSignIn ? '/login' : '/', {
-                  replace: !needsSignIn,
-                  viewTransition: true,
-                  ...(needsSignIn && { state: { from: '/' } }),
-                })
-              }
+              onClick={() => void navigate('/', { replace: true, viewTransition: true })}
             >
               {t.landing.browser}
             </button>

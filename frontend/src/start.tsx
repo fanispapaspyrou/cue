@@ -3,21 +3,15 @@ import { useLocation } from 'react-router'
 import { Home } from './home'
 import { useInstalled } from './install'
 import { Landing } from './landing'
-import { authEnabled, useSession } from './session'
 import { useStored } from './stored'
-import { useText } from './text'
 
-/** "/" is home, except on your very first visit — and when hosted, always the public landing page
- *  until you are signed in. */
+/** "/" is home, except on your very first visit. */
 export function Start() {
-  const t = useText()
-  const session = useSession()
   const [entered, setEntered] = useStored('cue.entered', false)
   const installed = useInstalled()
   // "default" is a fresh arrival. Anything else came from inside cue: the landing page or a shared link.
   const inside = useLocation().key !== 'default'
-  const signedOutHosted = authEnabled && !session.token
-  const home = authEnabled ? Boolean(session.token) : entered || installed || inside
+  const home = entered || installed || inside
   const wasLanding = useRef(false)
 
   useEffect(() => {
@@ -27,14 +21,5 @@ export function Start() {
     wasLanding.current = !home
   }, [home, setEntered])
 
-  if (authEnabled && !session.ready) {
-    return (
-      <main tabIndex={-1} className="min-h-dvh outline-none">
-        <title>cue</title>
-        <p className="sr-only">{t.loading}</p>
-      </main>
-    )
-  }
-  if (signedOutHosted) return <Landing />
   return home ? <Home /> : <Landing />
 }

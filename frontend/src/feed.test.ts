@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildFeed, courseName, projectItem, warning, whenExact, withoutProject, withProject } from './feed'
+import { buildFeed, courseName, projectItem, warning, whenExact } from './feed'
 import { linksOnlyMarkdown, place, projectSources, proofQuote, teacherWords, workMode } from './markdown'
 import { texts } from './text'
 import { athensWall } from './time'
@@ -17,7 +17,7 @@ const course = (projects: Project[], errors: string[] = []): Course => ({
   course: { id: 1, shortname: 'A', fullname: 'Course A' }, generated: '', errors, open_questions: [], projects,
 })
 
-const data = (courses: Course[] | null) => ({ courses, events: [], hackathons: [], groups: [], problems: [] })
+const data = (courses: Course[] | null) => ({ courses, problems: [] })
 
 describe('projects', () => {
   it('leads with the soonest deadline still ahead', () => {
@@ -29,7 +29,7 @@ describe('projects', () => {
     const p = project('P', [{ ...deadline('x', '2026-12-01'), status: 'tentative', due_text: 'αρχές Δεκεμβρίου' }])
     const item = projectItem(p, course([p]), now)
     expect(item).toMatchObject({ over: false, next: null })
-    expect(whenExact(item, now, texts.en)).toBe('αρχές Δεκεμβρίου')
+    expect(whenExact(item, texts.en)).toBe('αρχές Δεκεμβρίου')
   })
 
   it('warns about every reason not to trust a date', () => {
@@ -139,25 +139,6 @@ describe('markdown & sources', () => {
   it('formats link: sources cleanly in place()', () => {
     expect(place({ source_id: 'link:https://prometheus.dmst.aueb.gr/lab', page: 1, quote: 'q', verified: true }, texts.en)).toBe('Linked page')
     expect(place({ source_id: 'link:https://prometheus.dmst.aueb.gr/lab', page: 1, quote: 'q', verified: true }, texts.el)).toBe('Σελίδα')
-  })
-})
-
-describe('Not a project', () => {
-  it('takes a project out at once and puts it back where it was on Undo', () => {
-    const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ ...project(id, []), id }))
-    const before = data([course([a!, b!, c!])])
-    const { data: after, removed } = withoutProject(before, 'b')
-    expect(after.courses![0]!.projects.map((p) => p.id)).toEqual(['a', 'c'])
-    expect(withProject(after, removed!).courses![0]!.projects.map((p) => p.id)).toEqual(['a', 'b', 'c'])
-    // A reload that brought it back already: never twice.
-    expect(withProject(before, removed!).courses![0]!.projects).toHaveLength(3)
-    expect(withoutProject(before, 'zzz').removed).toBeNull()
-  })
-
-  it('can hide and pack only when the backend says so', () => {
-    expect(buildFeed(data([]), date).capabilities).toEqual({ pack: false, hide: false })
-    const status = { last_check: null, last_attempt: null, last_result: null, capabilities: { pack: true, hide: true } }
-    expect(buildFeed({ ...data([]), status }, date).capabilities).toEqual({ pack: true, hide: true })
   })
 })
 
