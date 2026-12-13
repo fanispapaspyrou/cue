@@ -17,7 +17,6 @@
       "kind": "announcement",
       "title": "Αλλαγή αίθουσας για το εργαστήριο",
       "summary_el": "Το εργαστήριο της Τρίτης γίνεται σε άλλη αίθουσα αυτή την εβδομάδα.",
-      "summary_en": "This week's Tuesday lab is in a different room.",
       "published": "2026-12-07T10:15:00+02:00",
       "modified": "2026-12-07T10:15:00+02:00",
       "deadline": null,
@@ -26,7 +25,7 @@
       "action_required": false,
       "link": "https://edu.dmst.aueb.gr/mod/forum/discuss.php?d=9001",
       "attachments": [],
-      "content_hash": "sha256:c109d987d0ccb6be933741d397bfd6f3b5dbf287a3c985d85031c277a2a618ea"
+      "content_hash": "sha256:ce6577518d1c5444147f697aa2ed1f52990d8d04a3dabfdbdce7d7da21de17bc"
     },
     {
       "id": "moodle:cmid:9101",
@@ -38,7 +37,6 @@
       "kind": "project",
       "title": "Ομαδική εργασία: βάση για ένα μικρό κατάστημα",
       "summary_el": "Ομαδική εργασία 3-4 ατόμων: σχεδιασμός και υλοποίηση βάσης. Παράδοση αναφοράς PDF στο eduportal.",
-      "summary_en": "Group project for 3-4 people: design and build a database. Hand in a PDF report on eduportal.",
       "published": "2026-11-20T12:00:00+02:00",
       "modified": "2026-12-01T09:30:00+02:00",
       "deadline": "2027-01-15T23:59:00+02:00",
@@ -53,7 +51,22 @@
       "attachments": [
         "ekfonisi.pdf"
       ],
-      "content_hash": "sha256:82521f10752d94d95111775b12c8d89b840234c1417cbce7eb9d09887f35967b"
+      "content_hash": "sha256:cf287a0d941099c41a9e7d205aef4377d831671c59d0fe9eef8bc65e00dfaf6a",
+      "details": {
+        "goal": "Σχεδίαση και υλοποίηση μιας μικρής σχεσιακής βάσης δεδομένων για ένα ηλεκτρονικό κατάστημα.",
+        "deliverables": [
+          "Διάγραμμα οντοτήτων-συσχετίσεων",
+          "Σενάριο SQL που δημιουργεί και γεμίζει τους πίνακες",
+          "Αναφορά έως 8 σελίδες"
+        ],
+        "requirements": [
+          "Τουλάχιστον 5 πίνακες με κλειδιά",
+          "10 ερωτήματα SQL με σχόλια"
+        ],
+        "submission": "Ένα αρχείο ZIP ανά ομάδα στο Moodle",
+        "grading": "25% του τελικού βαθμού",
+        "team": "Ομάδες έως 3 ατόμων"
+      }
     },
     {
       "id": "moodle:assign:9201",
@@ -65,7 +78,6 @@
       "kind": "deadline",
       "title": "Δεύτερη σειρά ασκήσεων",
       "summary_el": "Ατομική σειρά ασκήσεων, υποβολή σε ένα PDF.",
-      "summary_en": "Individual exercise set, handed in as one PDF.",
       "published": "2026-11-28T08:00:00+02:00",
       "modified": "2026-11-28T08:00:00+02:00",
       "deadline": "2026-12-18T23:59:00+02:00",
@@ -74,7 +86,7 @@
       "action_required": true,
       "link": "https://edu.dmst.aueb.gr/mod/assign/view.php?id=9201",
       "attachments": [],
-      "content_hash": "sha256:4cc29b6bcd9908e53aec64c913c9fd8b31f4f5ce07f907a9f6c5573d326d37af"
+      "content_hash": "sha256:aed3541f848fc9d797235923c9cc60fe80b2cfbf284d6ef672b77112fd56df3c"
     }
   ]
 }

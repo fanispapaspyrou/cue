@@ -6,7 +6,7 @@ opportunities) is in git history up to commit 83d215d.
 
 ## Goal
 One calm, scannable page for DMST (AUEB) students of one year: course announcements, projects and
-deadlines from Moodle, summarised in Greek and English, each with a link back to Moodle. Built for
+deadlines from Moodle, summarised in Greek, each with a link back to Moodle. Built for
 students with ADHD and anyone overwhelmed by scattered course pages.
 
 ## Users
@@ -30,10 +30,18 @@ cue itself never contacts Moodle, never calls an LLM and holds no Moodle token.
 - Top level: `schema_version`, `generated_at`, `academic_year`, `source_status`
   (`state`: `ok` | `partial` | `failed`, `last_successful_moodle_check`), `items[]` (at most 300).
 - Item: `id` (namespaced, e.g. `moodle:discussion:<id>`), `source`, `course` (`id`, `name`), `kind`
-  (`announcement` | `project` | `deadline`), `title`, `summary_el`, `summary_en`, `published`,
+  (`announcement` | `project` | `deadline`), `title`, `summary_el`, `published`,
   `modified`, `deadline`, `deadline_origin` (`moodle` | `inferred_text` | `inferred_pdf`, null without
   a deadline), `deadline_evidence` (`quote`, `page`, `source_id`; required when inferred, `page`
   required for PDFs), `action_required`, `link`, `attachments`, `content_hash`.
+- Optional on any item (meant for projects and deadlines): `details`, null or an object with any
+  of `goal` (≤ 600), `deliverables[]` (≤ 15 lines), `requirements[]` (≤ 20 lines), `submission`,
+  `grading` (lines ≤ 300), `team` (≤ 100), all in Greek. Added 2026-12-13 for the project page and
+  Copy for AI; feeds without it stay valid. When present it is part of `content_hash`.
+- Optional on any item: `deadline_note` (≤ 120, one line, Greek), the deadline in words when the
+  source gives no exact date ("πριν την εξεταστική"). Added 2026-12-13.
+- `summary_en` is deprecated (2026-12-13, cue is Greek only): optional, ignored by the page, still
+  checked for personal data if sent. Muse should stop sending it.
 - Times are ISO 8601 with the Europe/Athens offset (`+02:00` / `+03:00`).
 - `content_hash` is `sha256:` + the hex sha256 of the item as canonical JSON (keys sorted, no
   whitespace, UTF-8, `ensure_ascii` off) without `content_hash`. The server recomputes it.
@@ -48,6 +56,12 @@ cue itself never contacts Moodle, never calls an LLM and holds no Moodle token.
 - An inferred deadline (read from a PDF or text, not supplied by Moodle) is published with an
   "unconfirmed, check the source" label and its exact quote, page and source id. No inferred date
   without a quote.
+- `details` are short facts in Muse's own words (what to hand in, rules, how to submit, weight in
+  the grade, team size), never the assignment text pasted whole. Same rules as summaries; the server
+  runs the personal-data patterns over every `details` text.
+- The link rule covers `link`. Free text (summaries, `details`) may name another site as plain text
+  (e.g. "upload to the course Drive"); cue never makes it clickable, and Copy for AI strips anything
+  that looks like an address.
 - Summaries at most 500 characters, titles and names at most 200, quotes at most 300.
 
 ## Server checks (`POST /api/feed`, built in M2)
@@ -67,10 +81,20 @@ with ajv against `schema/feed.schema.json`), `frontend/server/blob-store.ts` (st
 
 `GET /api/feed` returns the stored feed with cache headers, or 404 before the first feed.
 
-## The page (milestone M3)
-- "Needs action / upcoming deadlines" first, then each course's items.
-- Greek and English summaries, an "unconfirmed" label with the quote for inferred deadlines, links
-  to Moodle.
+## The page (milestone M3, redone 2026-12-13)
+- A minimal sidebar: "Προθεσμίες", "Ανακοινώσεις", then one link per course (a drawer on phones).
+- Προθεσμίες: every project and deadline as a card, "Μπροστά σου" (by date, then undated) and
+  "Έληξαν". Ανακοινώσεις: every announcement as a card, newest first.
+- A course: the same two tabs, for that course only.
+- Cards and item pages say the deadline in words, never as a day count: "Προθεσμία: Τρίτη 15 Δεκ,
+  21:59", "αύριο, 23:59", the `deadline_note` when there is no exact date ("πριν την εξεταστική"),
+  or "δεν αναφέρεται". Inferred dates add "ανεπιβεβαίωτη".
+- An item page: when it is due, the "unconfirmed" label with the quote for inferred deadlines, the
+  summary, `details` when present, attachment names, "Open in Moodle", and "Copy for AI".
+- Copy for AI copies plain text for the student's own AI chat: course, type, title, deadline (and
+  whether it is confirmed, with the quote), summary, details and file names. No links, nothing
+  beyond what the page already shows.
+- Greek only (decided 2026-12-13): the page, the summaries, `details` and Copy for AI.
 - When it was generated, and a stale warning when `generated_at` is over 24 hours old or
   `source_status.state` is not `ok`.
 - Clear empty and error states. Keeps the last good feed for offline use (PWA).

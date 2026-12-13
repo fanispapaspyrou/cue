@@ -197,6 +197,63 @@ describe('the personal-data rules', () => {
   })
 })
 
+describe('project details', () => {
+  const details = {
+    goal: 'Ανάλυση κλάδου με SWOT και PESTEL.',
+    deliverables: ['Αναφορά 10 σελίδων', 'Παρουσίαση 15 διαφανειών'],
+    requirements: ['Τουλάχιστον 5 πηγές'],
+    submission: 'Ένα PDF στο Moodle',
+    grading: '30% του τελικού βαθμού',
+    team: 'Ομάδες 4–5 ατόμων',
+  }
+
+  it('are optional, accepted when present, and part of content_hash', async () => {
+    expect((await post(withItem({ details: {} }))).status).toBe(200)
+    blobs.clear()
+    expect((await post(withItem({ details }))).status).toBe(200)
+    blobs.clear()
+    expect((await post(withItem({ details: null }))).status).toBe(200)
+    blobs.clear()
+    const tampered = withItem({ details })
+    ;(tampered.items[0]!.details as { goal: string }).goal = 'Changed after hashing'
+    expect(JSON.stringify(await (await post(tampered)).json())).toContain('content_hash')
+  })
+
+  it('must match the schema', async () => {
+    for (const bad of [
+      { ...details, lang: 'el' }, // no lang field any more: Greek only
+      { ...details, body: 'the full assignment text' },
+      { ...details, deliverables: ['two\nlines'] },
+      { ...details, goal: 'x'.repeat(601) },
+    ]) {
+      expect((await post(withItem({ details: bad }))).status).toBe(400)
+    }
+  })
+
+  it('go through the personal-data rules', async () => {
+    for (const [change, why] of [
+      [{ ...details, requirements: ['Questions to someone@aueb.gr'] }, 'an email address'],
+      [{ ...details, team: 'Με τον p3200123' }, 'a student number'],
+      [{ ...details, grading: 'Τηλ. 210 8203 000' }, 'a phone number'],
+    ] as const) {
+      const res = await post(withItem({ details: change }))
+      expect(res.status).toBe(400)
+      expect(JSON.stringify(await res.json())).toContain(why)
+    }
+  })
+})
+
+describe('deadline_note', () => {
+  it('is optional, a single short line, and checked for personal data', async () => {
+    expect((await post(withItem({ deadline_note: 'πριν την εξεταστική' }))).status).toBe(200)
+    blobs.clear()
+    expect((await post(withItem({ deadline_note: 'δύο\nγραμμές' }))).status).toBe(400)
+    expect((await post(withItem({ deadline_note: 'x'.repeat(121) }))).status).toBe(400)
+    const res = await post(withItem({ deadline_note: 'στείλε στο someone@aueb.gr' }))
+    expect(JSON.stringify(await res.json())).toContain('an email address')
+  })
+})
+
 describe('the clock', () => {
   it('refuses a feed from the future, so a wrong clock cannot lock out later feeds', async () => {
     const res = await post(later(sample(), '2026-12-13T09:00:00+02:00'))

@@ -1,5 +1,5 @@
 /** Made-up fixture feeds for Playwright e2e tests. Never shipped in the app bundle. */
-import type { Feed } from '../src/types'
+import type { Feed, FeedItem } from '../src/types'
 
 const DAY = 86_400_000
 const HOUR = 3_600_000
@@ -60,6 +60,14 @@ export function testFeed(now = new Date(), overrides: Partial<Feed> = {}): Feed 
         link: 'https://edu.dmst.aueb.gr/mod/resource/view.php?id=202',
         attachments: ['guide.pdf'],
         content_hash: 'sha256:bbb2',
+        details: {
+          goal: 'Ανάλυση ενός κλάδου της ελληνικής αγοράς με SWOT και PESTEL.',
+          deliverables: ['Αναφορά έως 10 σελίδες', 'Παρουσίαση 15 διαφανειών'],
+          requirements: ['Τουλάχιστον 5 πηγές', 'Κάθε μέλος παρουσιάζει ένα μέρος'],
+          submission: 'Ένα PDF ανά ομάδα στο Moodle',
+          grading: '30% του τελικού βαθμού',
+          team: 'Ομάδες 4–5 ατόμων',
+        },
       },
       {
         id: 'moodle:cmid:303',
@@ -74,6 +82,7 @@ export function testFeed(now = new Date(), overrides: Partial<Feed> = {}): Feed 
         deadline: null,
         deadline_origin: null,
         deadline_evidence: null,
+        deadline_note: 'την ημέρα της εξέτασης',
         action_required: false,
         link: 'https://edu.dmst.aueb.gr/mod/resource/view.php?id=303',
         attachments: [],
@@ -126,4 +135,59 @@ export function staleFeed(now = new Date()): Feed {
     generated_at: old,
     source_status: { state: 'partial', last_successful_moodle_check: old },
   })
+}
+
+type DemoSeed = [course: number, kind: FeedItem['kind'], title: string, el: string, en: string, ageDays: number, dueDays: number | null, inferred?: boolean]
+
+const DEMO_COURSES: Record<number, string> = {
+  2: 'Μαθηματικά Ι Mathematics I',
+  3: 'Εισαγωγή στη Διοίκηση Επιχειρήσεων Introduction to Management',
+  4: 'Εισαγωγή στο Μάρκετινγκ Introduction to Marketing',
+  47: 'Εισαγωγή στην Πληροφορική Introduction to Computer Science',
+  48: 'Λογιστική Accounting',
+  51: 'Μικροοικονομική Ι Microeconomics I',
+  52: 'Αγγλικά Ι English I',
+}
+
+const DEMO_SEEDS: DemoSeed[] = [
+  [47, 'deadline', 'Εργαστήριο Python 3', 'Υποβολή τριών ασκήσεων σε Python.', 'Submit three Python exercises.', 6, 5],
+  [51, 'deadline', 'Σετ ασκήσεων 2', 'Ασκήσεις ελαστικότητας και ζήτησης.', 'Elasticity and demand problem set.', 9, 5],
+  [52, 'project', 'Γραπτή εργασία: essay 500 λέξεων', 'Δοκίμιο 500 λέξεων για θέμα της επιλογής σου.', '500-word essay on a topic of your choice.', 12, 9, true],
+  [48, 'deadline', 'Ενδιάμεση άσκηση Λογιστικής', 'Ημερολόγιο και καθολικό για μία εταιρεία.', 'Journal and ledger for one company.', 5, 16],
+  [2, 'deadline', 'Πρόοδος: Παράγωγοι', 'Γραπτή πρόοδος στα κεφάλαια 3–4.', 'Midterm on chapters 3–4.', 20, 23, true],
+  [47, 'project', 'Ομαδική εργασία ιστοσελίδας', 'Στατική ιστοσελίδα σε ομάδες των 3.', 'Static website in teams of 3.', 18, 30],
+  [3, 'deadline', 'Μελέτη περίπτωσης', 'Ανάλυση SWOT δύο σελίδων.', 'Two-page SWOT analysis.', 3, 48],
+  [47, 'announcement', 'Αλλαγή αίθουσας εργαστηρίου', 'Το εργαστήριο μεταφέρεται στο Δ22.', 'The lab moves to room D22.', 2, null],
+  [51, 'announcement', 'Ανέβηκαν οι διαφάνειες 5ης διάλεξης', 'Διαθέσιμες οι διαφάνειες για το μονοπώλιο.', 'Slides on monopoly are available.', 3, null],
+  [2, 'announcement', 'Επιπλέον ώρες γραφείου', 'Ώρες γραφείου και την Τετάρτη 12:00–14:00.', 'Extra office hours on Wednesday 12:00–14:00.', 4, null],
+  [52, 'announcement', 'Οδηγίες για το essay', 'Μορφοποίηση και κριτήρια αξιολόγησης.', 'Formatting and marking criteria.', 11, null],
+  [3, 'announcement', 'Ομιλία επισκέπτη την Πέμπτη', 'Προαιρετική ομιλία για τις νεοφυείς επιχειρήσεις.', 'Optional guest talk on start-ups.', 16, null],
+  [48, 'announcement', 'Λύσεις ασκήσεων κεφαλαίου 2', 'Αναρτήθηκαν οι λύσεις.', 'Solutions have been posted.', 24, null],
+  [51, 'announcement', 'Πρόγραμμα φροντιστηρίων', 'Τα φροντιστήρια ξεκινούν την επόμενη εβδομάδα.', 'Tutorials start next week.', 38, null],
+  [2, 'announcement', 'Καλωσόρισμα στο μάθημα', 'Ύλη, βιβλία και τρόπος αξιολόγησης.', 'Syllabus, books and grading.', 52, null],
+]
+
+/** A fuller made-up feed for looking at the design in `npm run dev` (CUE_MOCK_FEED=demo). Never shipped. */
+export function demoFeed(now = new Date()): Feed {
+  const t = now.getTime()
+  const base = testFeed(now)
+  const extra: FeedItem[] = DEMO_SEEDS.map(([course, kind, title, el, en, age, due, inferred], i) => ({
+    id: `moodle:demo:${900 + i}`,
+    source: 'moodle',
+    course: { id: course, name: DEMO_COURSES[course]! },
+    kind,
+    title,
+    summary_el: el,
+    summary_en: en,
+    published: athensIso(t - age * DAY),
+    modified: athensIso(t - age * DAY),
+    deadline: due === null ? null : athensIso(t + due * DAY + 4 * HOUR),
+    deadline_origin: due === null ? null : inferred ? 'inferred_text' : 'moodle',
+    deadline_evidence: due !== null && inferred ? { quote: 'Η παράδοση γίνεται στο τέλος του μήνα.', page: null, source_id: `moodle:post:${900 + i}` } : null,
+    action_required: kind !== 'announcement',
+    link: `https://edu.dmst.aueb.gr/mod/forum/discuss.php?d=${900 + i}`,
+    attachments: i % 4 === 0 ? ['odigies.pdf'] : [],
+    content_hash: `sha256:demo${i}`,
+  }))
+  return { ...base, items: [...base.items, ...extra] }
 }

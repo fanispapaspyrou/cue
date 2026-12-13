@@ -57,30 +57,6 @@ export function formatDateTime(ms: number, locale: string): string {
   return `${datePart}, ${timePart}`
 }
 
-/** Compact date in Athens, e.g. "11 Dec" or "11 Δεκ". */
-export function formatShortDate(ms: number, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
-    timeZone: 'Europe/Athens',
-    day: 'numeric',
-    month: 'short',
-  }).format(ms)
-}
-
-/** Month abbreviation + day number for calendar tiles in Athens time. */
-export function formatTile(ms: number, locale: string): { month: string; day: string; time: string } {
-  const month = new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Athens', month: 'short' })
-    .format(ms)
-    .replace('.', '')
-  const day = new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Athens', day: 'numeric' }).format(ms)
-  const time = new Intl.DateTimeFormat(locale, {
-    timeZone: 'Europe/Athens',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(ms)
-  return { month, day, time }
-}
-
 /** Relative time string ("12 minutes ago", "3 hours ago", "yesterday"). Clamps minor clock skew to 0. */
 export function formatAgo(ms: number, nowMs: number, locale: string): string {
   const diffMin = Math.max(0, Math.round((nowMs - ms) / 60_000))
@@ -89,4 +65,24 @@ export function formatAgo(ms: number, nowMs: number, locale: string): string {
   const diffHours = Math.round(diffMin / 60)
   if (diffHours < 48) return fmt.format(-diffHours, 'hour')
   return fmt.format(-Math.round(diffHours / 24), 'day')
+}
+
+/** Full date and time in Athens with the year, e.g. "Friday 18 December 2026, 23:59". */
+export function formatFullDateTime(ms: number, locale: string): string {
+  const date = new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Athens', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(ms)
+  const time = new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms)
+  return `${date.replace(',', '')}, ${time}`
+}
+
+/** Weekday, day and month in Athens: "Παρασκευή 18 Δεκεμβρίου", or with `short` "Παρασκευή 18 Δεκ". */
+export function formatDay(ms: number, locale: string, short = false): string {
+  return new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Athens', weekday: 'long', day: 'numeric', month: short ? 'short' : 'long' })
+    .format(ms)
+    .replace(',', '')
+    .replace('.', '')
+}
+
+/** Hours and minutes in Athens, e.g. "23:59". */
+export function formatTime(ms: number, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms)
 }

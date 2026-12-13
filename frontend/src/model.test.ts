@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildViewModel, getStaleInfo, isInferredDeadline, safeMoodleHref, splitCourseName } from './model'
+import { buildViewModel, courseInitials, distinctCourseName, getStaleInfo, isInferredDeadline, safeMoodleHref, splitCourseName } from './model'
 import type { Feed, FeedItem } from './types'
 
 const NOW = Date.parse('2026-12-12T10:00:00+02:00')
@@ -53,6 +53,15 @@ describe('splitCourseName', () => {
   })
 })
 
+describe('distinctCourseName', () => {
+  it('drops the shared "Εισαγωγή στη/στην/στο" prefix and keeps other names', () => {
+    expect(distinctCourseName('Εισαγωγή στη Διοίκηση Επιχειρήσεων')).toBe('Διοίκηση Επιχειρήσεων')
+    expect(distinctCourseName('Εισαγωγή στην Πληροφορική')).toBe('Πληροφορική')
+    expect(distinctCourseName('Εισαγωγή στο Μάρκετινγκ')).toBe('Μάρκετινγκ')
+    expect(distinctCourseName('Λογιστική')).toBe('Λογιστική')
+  })
+})
+
 describe('safeMoodleHref', () => {
   it('allows plain edu.dmst.aueb.gr https URLs and rejects others', () => {
     expect(safeMoodleHref('https://edu.dmst.aueb.gr/mod/assign/view.php?id=9')).toBe('https://edu.dmst.aueb.gr/mod/assign/view.php?id=9')
@@ -77,37 +86,66 @@ describe('getStaleInfo', () => {
   })
 })
 
-describe('buildViewModel', () => {
-  it('separates deliverables (soonest first, then required/optional projects) from the 5 latest announcements', () => {
-    const f = feed([
-      item({ id: 'a1', published: '2026-12-01T10:00:00+02:00' }),
-      item({ id: 'a2', published: '2026-12-02T10:00:00+02:00' }),
-      item({ id: 'a3', published: '2026-12-03T10:00:00+02:00' }),
-      item({ id: 'a4', published: '2026-12-04T10:00:00+02:00' }),
-      item({ id: 'a5', published: '2026-12-05T10:00:00+02:00' }),
-      item({ id: 'a6', published: '2026-12-06T10:00:00+02:00' }),
-      item({ id: 'p-opt', kind: 'project', action_required: false, published: '2026-10-01T10:00:00+03:00' }),
-      item({ id: 'p-req', kind: 'project', action_required: true, published: '2026-10-02T10:00:00+03:00' }),
-      item({ id: 'd-later', kind: 'deadline', deadline: '2026-12-20T23:59:00+02:00', deadline_origin: 'moodle', action_required: true }),
-      item({ id: 'd-soon', kind: 'deadline', deadline: '2026-12-14T23:59:00+02:00', deadline_origin: 'inferred_pdf', deadline_evidence: { quote: 'Παράδοση 14/12', page: 2, source_id: 'f1' }, action_required: true }),
-    ])
+describe('courseInitials', () => {
+  it('takes two letters for the collapsed sidebar', () => {
+    expect(courseInitials('Διοίκηση Επιχειρήσεων')).toBe('ΔΕ')
+    expect(courseInitials('Λογιστική')).toBe('Λο')
+    expect(courseInitials('Μαθηματικά Ι')).toBe('ΜΙ')
+  })
+})
 
+describe('buildViewModel', () => {
+  it('orders deliverables upcoming, undated, passed; announcements newest first', () => {
+    const f = feed([
+      item({ id: 'a-old', published: '2026-12-01T10:00:00+02:00' }),
+      item({ id: 'a-new', published: '2026-12-11T10:00:00+02:00' }),
+      item({ id: 'p-undated', kind: 'project', published: '2026-10-01T10:00:00+03:00' }),
+      item({ id: 'd-passed', kind: 'deadline', deadline: '2026-12-11T23:59:00+02:00', deadline_origin: 'moodle' }),
+      item({ id: 'd-later', kind: 'deadline', deadline: '2026-12-20T23:59:00+02:00', deadline_origin: 'moodle' }),
+      item({ id: 'd-soon', kind: 'deadline', deadline: '2026-12-14T23:59:00+02:00', deadline_origin: 'inferred_pdf', deadline_evidence: { quote: 'Παράδοση 14/12', page: 2, source_id: 'moodle:file:1:/:a.pdf' } }),
+    ])
     const vm = buildViewModel(f, NOW)
-    expect(vm.deliverables.map((x) => x.item.id)).toEqual(['d-soon', 'd-later', 'p-req', 'p-opt'])
-    expect(vm.latestAnnouncements.map((x) => x.id)).toEqual(['a6', 'a5', 'a4', 'a3', 'a2'])
-    expect(vm.deliverables[0]?.imminent).toBe(true)
-    expect(vm.deliverables[0]?.inferred).toBe(true)
+    expect(vm.deliverables.map((d) => d.item.id)).toEqual(['d-soon', 'd-later', 'p-undated', 'd-passed'])
+    expect(vm.deliverables[0]).toMatchObject({ urgent: true, inferred: true, daysLeft: 2 })
     expect(isInferredDeadline(vm.deliverables[0]!.item)).toBe(true)
+    expect(vm.announcements.map((i) => i.id)).toEqual(['a-new', 'a-old'])
+    expect(vm.dueThisWeek).toBe(1)
   })
 
-  it('marks same-day passed deadlines as overdue and not imminent', () => {
+  it('marks a deadline that passed earlier today as overdue, not urgent', () => {
     const f = feed([
-      item({ id: 'd-earlier-today', kind: 'deadline', deadline: '2026-12-12T08:00:00+02:00', deadline_origin: 'moodle', action_required: true }),
-      item({ id: 'd-later-today', kind: 'deadline', deadline: '2026-12-12T23:59:00+02:00', deadline_origin: 'moodle', action_required: true }),
+      item({ id: 'earlier', kind: 'deadline', deadline: '2026-12-12T08:00:00+02:00', deadline_origin: 'moodle' }),
+      item({ id: 'later', kind: 'deadline', deadline: '2026-12-12T23:59:00+02:00', deadline_origin: 'moodle' }),
     ])
     const vm = buildViewModel(f, NOW)
-    expect(vm.deliverables.map((x) => x.item.id)).toEqual(['d-later-today', 'd-earlier-today'])
-    expect(vm.deliverables[0]).toMatchObject({ overdue: false, imminent: true, daysLeft: 0 })
-    expect(vm.deliverables[1]).toMatchObject({ overdue: true, imminent: false, daysLeft: 0 })
+    expect(vm.find('earlier')!.deliverable).toMatchObject({ overdue: true, urgent: false, daysLeft: 0 })
+    expect(vm.find('later')!.deliverable).toMatchObject({ overdue: false, urgent: true, daysLeft: 0 })
+    expect(vm.deliverables.map((d) => d.item.id)).toEqual(['later', 'earlier'])
+  })
+
+  it('groups by course, sorted by short name, with projects upcoming, then undated, then passed', () => {
+    const acc = { id: 9, name: 'Λογιστική Accounting' }
+    const f = feed([
+      item({ id: 'passed', course: acc, kind: 'deadline', deadline: '2026-12-01T23:59:00+02:00', deadline_origin: 'moodle' }),
+      item({ id: 'undated', course: acc, kind: 'project' }),
+      item({ id: 'soon', course: acc, kind: 'deadline', deadline: '2026-12-15T23:59:00+02:00', deadline_origin: 'moodle' }),
+      item({ id: 'news', course: acc }),
+      item({ id: 'mgmt' }),
+    ])
+    const vm = buildViewModel(f, NOW)
+    expect(vm.courses.map((c) => c.shortName)).toEqual(['Διοίκηση Επιχειρήσεων', 'Λογιστική'])
+    const accounting = vm.courses[1]!
+    expect(accounting.projects.map((d) => d.item.id)).toEqual(['soon', 'undated', 'passed'])
+    expect(accounting.announcements.map((i) => i.id)).toEqual(['news'])
+    expect(vm.find('news')!.course.id).toBe(9)
+    expect(vm.find('missing')).toBeNull()
+  })
+
+  it('gives clashing courses distinct initials', () => {
+    const vm = buildViewModel(
+      feed([item({ id: 'a', course: { id: 1, name: 'Μαθηματικά Ι Mathematics I' } }), item({ id: 'b', course: { id: 2, name: 'Μικροοικονομική Ι Microeconomics I' } })]),
+      NOW,
+    )
+    expect(vm.courses.map((c) => c.initials)).toEqual(['Μα', 'Μι'])
   })
 })
