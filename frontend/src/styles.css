@@ -1,502 +1,460 @@
 @import 'tailwindcss';
 
-@theme inline {
-  --font-sans: 'Commissioner Variable', system-ui, sans-serif;
-  --color-ground: var(--ground);
-  --color-sidebar: var(--sidebar);
-  --color-raised: var(--raised);
-  --color-ink: var(--ink);
-  --color-soft: var(--soft);
-  --color-line: var(--line);
-  --color-accent: var(--accent);
-  --color-on-accent: var(--on-accent);
-  --color-warn-bg: var(--warn-bg);
-  --color-warn-border: var(--warn-border);
-  --color-warn-ink: var(--warn-ink);
-  --radius-base: var(--radius);
+/* Calm and plain: one font, ink on a cool light page, one accent, two meaning colours.
+   urgent = due in 3 days or less, unsure = a date read from text or a PDF. No cards, no dots. */
+@theme {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-white: #ffffff;
+  --color-page: #f5f7fc;
+  --color-ink: #0f172a;
+  --color-soft: #4a5568;
+  --color-line: #dde3ee;
+  --color-accent: #4338ca;
+  --color-urgent: #b42318;
+  --color-unsure: #8f4300;
+
+  /* Read by the glass sidebar (components/ui). */
+  --color-card: #ffffff;
+  --color-foreground: #0f172a;
+  --color-primary: #4338ca;
+  --color-ring: #4338ca;
+  --color-border: #0f172a14;
+  --color-glass-highlight: #ffffff;
+  --color-glass-shadow: #0f172a;
+
+  --font-*: initial;
+  --font-sans: 'IBM Plex Sans Variable', system-ui, sans-serif;
+
+  --radius-control: 0.75rem;
 }
 
-/* Crisp Swiss / Linear precision palette. White + cool slate chrome in light mode, obsidian in dark mode, surgical Ciel accent. */
 :root {
   color-scheme: light;
-  --ground: light-dark(#ffffff, #111215);
-  --sidebar: light-dark(#f7f8fa, #16181d);
-  --raised: light-dark(#eef2f6, #1e2128);
-  --ink: light-dark(#111318, #f2f3f5);
-  --soft: light-dark(#4b5563, #9ca3af);
-  --line: light-dark(#e2e6ec, #272a33);
-  --accent: #7ecdf2;
-  --on-accent: #111318;
-  --warn-bg: light-dark(#fdf6e7, #272014);
-  --warn-border: light-dark(#d99b26, #9e711d);
-  --warn-ink: light-dark(#6b4400, #f5cf7b);
-
-  --radius: 0.375rem;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --glide: cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-:root[data-theme='dark'] {
-  color-scheme: dark;
+  /* The background glow (components/ui/gradient-background.tsx). */
+  --glow: #c7d2fe;
+  --page: var(--color-page);
 }
 
 @layer base {
   html {
-    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
   }
-
   body {
-    background: var(--ground);
-    color: var(--ink);
+    background: var(--color-page);
+    color: var(--color-ink);
     font-family: var(--font-sans);
     font-size: 1rem;
-    line-height: 1.52;
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
+    font-variant-numeric: tabular-nums;
     overflow-x: clip;
   }
-
   button {
     cursor: pointer;
   }
-
   :focus-visible {
-    outline: 2px solid var(--ink);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
-    border-radius: 3px;
+    border-radius: 6px;
   }
-
   ::selection {
-    background: var(--accent);
-    color: var(--on-accent);
+    background: var(--glow);
+    color: var(--color-ink);
   }
 }
 
 @layer components {
-  .view-heading {
-    font-size: clamp(1.5rem, 1.25rem + 0.9vw, 1.9375rem);
-    font-weight: 600;
-    font-variation-settings: 'FLAR' 100;
-    line-height: 1.18;
-    letter-spacing: -0.02em;
+  .skip {
+    position: fixed;
+    top: 0.75rem;
+    left: 0.75rem;
+    z-index: 50;
+    padding: 0.5rem 1rem;
+    border-radius: var(--radius-control);
+    background: var(--color-ink);
+    color: var(--color-white);
+    transform: translateY(-200%);
+  }
+  .skip:focus-visible {
+    transform: none;
   }
 
-  .eyebrow {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--soft);
+  /* Centred in the space beside the sidebar; cards fill its width. */
+  .content {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    max-width: 76rem;
+    margin-inline: auto;
+    padding: 1.5rem 1.25rem 3rem;
+    outline: none;
+  }
+  @media (min-width: 64rem) {
+    .content {
+      padding: 3.5rem 2.5rem 4rem;
+    }
+  }
+  /* One item: a reading column in the middle. */
+  .reading {
+    max-width: 46rem;
+    margin-inline: auto;
   }
 
-  .tabular {
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Tactile utility icon/text button */
-  .tap {
-    display: inline-flex;
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
     align-items: center;
-    justify-content: center;
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-    border-radius: var(--radius);
-    color: var(--ink);
-    transition:
-      transform 140ms var(--ease-out),
-      background-color 150ms ease,
-      color 150ms ease;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    background: color-mix(in srgb, var(--color-page) 72%, transparent);
+    backdrop-filter: blur(12px) saturate(1.3);
+    border-bottom: 1px solid var(--color-border);
   }
-  .tap:active {
-    transform: scale(0.97);
+  .tap {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: var(--radius-control);
   }
-  @media (hover: hover) and (pointer: fine) {
-    .tap:hover {
-      background: var(--raised);
+  .tap:hover {
+    background: color-mix(in srgb, var(--color-white) 60%, transparent);
+  }
+
+  .drawer {
+    margin: 0;
+    padding: 12px;
+    width: 100vw;
+    height: 100dvh;
+    max-width: 100vw;
+    max-height: 100dvh;
+    background: transparent;
+    border: 0;
+    overflow: visible;
+  }
+  .drawer-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    cursor: default;
+  }
+  .drawer::backdrop {
+    background: color-mix(in srgb, var(--color-ink) 22%, transparent);
+  }
+  .drawer[open] {
+    animation: drawer-in 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  @keyframes drawer-in {
+    from {
+      transform: translateX(-24px);
+      opacity: 0;
     }
   }
 
-  /* Sidebar navigation item (Linear precision) */
-  .nav-item {
+
+  .page-title {
+    font-size: 1.875rem;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+  @media (min-width: 64rem) {
+    .page-title {
+      font-size: 2.25rem;
+    }
+  }
+  .section-title {
+    font-size: 1.25rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    margin-bottom: 0.5rem;
+  }
+  .lead {
+    font-size: 1.125rem;
+    line-height: 1.6;
+    max-width: 60ch;
+  }
+
+  /* Course tabs: underlined words, not pills. */
+  .tabs {
+    display: flex;
+    gap: 1.75rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .tabs a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    margin-bottom: -1px;
+    border-bottom: 2px solid transparent;
+    font-weight: 600;
+    color: var(--color-soft);
+  }
+  .tabs a[aria-current='page'] {
+    color: var(--color-ink);
+    border-bottom-color: var(--color-ink);
+  }
+  .tab-count {
+    font-weight: 400;
+  }
+
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    margin-bottom: 0.5rem;
+    color: var(--color-soft);
+    font-weight: 500;
+  }
+  .back:hover {
+    color: var(--color-ink);
+  }
+
+  /* Cards: soft white glass on the cool page, lifted a little on hover. */
+  .cards {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  }
+  .cards > li {
+    display: flex;
+  }
+  /* Animated Border (see src/components/ui/animated-border.tsx): a hairline with a light that
+     travels around it. Off at rest; runs on hover, keyboard focus, or data-lit (the newest). */
+  .ab-host {
+    display: flex;
+    flex: 1;
+    border-radius: 1.25rem;
+  }
+  .ab {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+    padding: 1px;
+    border-radius: inherit;
+    background: var(--color-line);
+    /* Older Safari leaks a rotating child past rounded overflow without its own layer. */
+    transform: translateZ(0);
+  }
+  .ab-light {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    /* Wide enough to light the whole edge of cards up to ~2.8x taller than wide. */
+    width: 300%;
+    aspect-ratio: 1;
+    margin: -150% 0 0 -150%;
+    pointer-events: none;
+    background: conic-gradient(from 0deg, transparent 0 62%, var(--color-accent) 82%, transparent 96%);
+    opacity: 0;
+    transition: opacity 300ms ease;
+    animation: ab-spin var(--ab-lap, 6s) linear infinite paused;
+  }
+  .ab[data-lit] .ab-light,
+  .ab-host:focus-visible .ab-light {
+    opacity: 1;
+    animation-play-state: running;
+  }
+  /* Not on touch screens, where a tapped card keeps :hover after Back. */
+  @media (hover: hover) {
+    .ab-host:hover .ab-light {
+      opacity: 1;
+      animation-play-state: running;
+    }
+  }
+  .ab-content {
     position: relative;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.625rem;
-    width: 100%;
-    min-height: 2.75rem;
-    padding: 0.4375rem 0.75rem;
-    border-radius: var(--radius);
-    color: var(--soft);
-    font-size: 0.9375rem;
-    font-weight: 500;
-    text-align: left;
-    transition:
-      transform 140ms var(--ease-out),
-      background-color 140ms ease,
-      color 140ms ease;
+    flex: 1;
+    border-radius: calc(1.25rem - 1px);
+    background: var(--color-white);
   }
-  .nav-item:active {
-    transform: scale(0.98);
-  }
-  .nav-item[aria-current='page'] {
-    background: var(--raised);
-    color: var(--ink);
-    font-weight: 600;
-  }
-  .nav-item[aria-current='page']::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 0.5rem;
-    bottom: 0.5rem;
-    width: 3px;
-    border-radius: 999px;
-    background: var(--accent);
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .nav-item:not([aria-current='page']):hover {
-      background: color-mix(in srgb, var(--raised) 70%, transparent);
-      color: var(--ink);
-    }
-  }
-
-  /* Keyboard hint keycap */
-  .kbd {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.375rem;
-    height: 1.375rem;
-    padding-inline: 0.25rem;
-    border-radius: 4px;
-    border: 1px solid var(--line);
-    background: var(--ground);
-    color: var(--soft);
-    font-size: 0.75rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Segmented language switcher */
-  .lang-switch {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.1875rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--ground);
-    min-height: 2.75rem;
-  }
-  .lang-opt {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 2.375rem;
-    min-height: 2.25rem;
-    padding-inline: 0.5rem;
-    border-radius: calc(var(--radius) - 2px);
-    font-size: 0.875rem;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: var(--soft);
-    transition:
-      transform 140ms var(--ease-out),
-      background-color 150ms var(--ease-out),
-      color 150ms var(--ease-out);
-  }
-  .lang-opt[aria-pressed='true'] {
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-  .lang-opt:active {
-    transform: scale(0.96);
-  }
-
-  /* Filter pill (mobile switcher + kind filter) */
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4375rem;
-    min-height: 2.75rem;
-    padding: 0.375rem 0.875rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--ground);
-    color: var(--ink);
-    font-size: 0.9375rem;
-    font-weight: 500;
-    white-space: nowrap;
-    transition:
-      transform 140ms var(--ease-out),
-      background-color 150ms ease,
-      border-color 150ms ease,
-      color 150ms ease;
-  }
-  .chip:active {
-    transform: scale(0.97);
-  }
-  .chip[aria-pressed='true'],
-  .chip[aria-current='page'] {
-    background: var(--ink);
-    border-color: var(--ink);
-    color: var(--ground);
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .chip:not([aria-pressed='true']):not([aria-current='page']):hover {
-      background: var(--raised);
-      border-color: var(--accent);
-    }
-  }
-
-  /* Precision feed row */
-  .feed-row {
-    transition: background-color 140ms ease;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .feed-row:hover {
-      background: color-mix(in srgb, var(--raised) 55%, transparent);
-    }
-  }
-
-  /* Compact date badge */
-  .date-badge {
+  .card-body {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    width: 3.375rem;
-    min-height: 3.5rem;
-    flex-shrink: 0;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--ground);
-    color: var(--ink);
-    font-variant-numeric: tabular-nums;
-    text-align: center;
+    gap: 0.5rem;
+    padding: 1.25rem 1.375rem;
   }
-  .date-badge-imminent {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--on-accent);
+  .card-foot {
+    margin-top: auto;
+    padding-top: 0.5rem;
   }
-  .date-badge-muted {
-    background: var(--sidebar);
-    border-style: dashed;
-    border-color: var(--line);
-    color: var(--soft);
-  }
-
-  /* Status & kind pills */
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3125rem;
-    padding: 0.125rem 0.5625rem;
-    border-radius: 999px;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    line-height: 1.45;
-    white-space: nowrap;
-  }
-  .pill-required {
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-  .pill-optional {
-    background: var(--raised);
-    color: var(--ink);
-    border: 1px solid var(--line);
-  }
-  .pill-unconfirmed {
-    background: var(--warn-bg);
-    color: var(--warn-ink);
-    border: 1px dashed var(--warn-border);
-  }
-
-  /* Clickable course jump tag inside Overview */
-  .course-tag {
-    display: inline-flex;
-    align-items: center;
-    min-height: 2.75rem;
-    padding: 0.25rem 0.5rem;
-    margin-left: -0.5rem;
-    border-radius: var(--radius);
-    color: var(--soft);
-    font-size: 0.9375rem;
-    font-weight: 500;
-    transition:
-      background-color 140ms ease,
-      color 140ms ease;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .course-tag:hover {
-      background: var(--raised);
-      color: var(--ink);
+  @keyframes ab-spin {
+    to {
+      transform: rotate(1turn);
     }
   }
 
-  /* Outbound Moodle action */
-  .moodle-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3125rem;
-    min-height: 2.75rem;
-    padding-inline: 0.75rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--ground);
-    color: var(--ink);
-    font-size: 0.9375rem;
-    font-weight: 500;
-    text-decoration: none;
-    white-space: nowrap;
-    transition:
-      transform 140ms var(--ease-out),
-      background-color 150ms ease,
-      border-color 150ms ease;
+  /* A deadline that passed: the same frame, quieter text. */
+  .card-done :is(.card-course, .card-title) {
+    color: var(--color-soft);
   }
-  .moodle-link:active {
-    transform: scale(0.97);
+  .card-course {
+    color: var(--color-accent);
+    font-weight: 550;
   }
-  .moodle-arrow {
-    display: inline-block;
-    transition: transform 160ms var(--ease-out);
+  .card-title {
+    font-size: 1.125rem;
+    font-weight: 650;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    text-wrap: pretty;
   }
-  @media (hover: hover) and (pointer: fine) {
-    .moodle-link:hover {
-      background: var(--raised);
-      border-color: var(--accent);
-    }
-    .moodle-link:hover .moodle-arrow {
-      transform: translate(2px, -2px);
-    }
+  .card-peek {
+    color: var(--color-soft);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .due {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+  .due-icon {
+    flex: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin-top: 0.2rem;
+    color: var(--color-soft);
+  }
+  .due-big {
+    font-size: 1.25rem;
+  }
+  .due-big .due-icon {
+    width: 1.375rem;
+    height: 1.375rem;
+    margin-top: 0.25rem;
   }
 
-  /* Attachment file chip: readable 16px */
-  .attachment-chip {
-    display: inline-flex;
-    align-items: center;
+  /* A short note set off by a coloured line on the left. */
+  .side-note {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.125rem 0 0.125rem 1rem;
+    border-left: 3px solid;
+    max-width: 60ch;
+  }
+
+  .bullets {
+    display: grid;
     gap: 0.375rem;
-    max-width: 100%;
-    padding: 0.25rem 0.625rem;
-    border-radius: var(--radius);
-    border: 1px solid var(--line);
-    background: var(--sidebar);
-    color: var(--soft);
-    font-size: 1rem;
-    line-height: 1.35;
+    padding-left: 1.25rem;
+    list-style: disc;
+  }
+  .bullets li::marker {
+    color: var(--color-soft);
+  }
+  .facts {
+    display: grid;
+    gap: 1rem;
+  }
+  .facts dt {
+    font-weight: 650;
   }
 
-  /* Unconfirmed deadline evidence box */
-  .evidence-box {
-    margin-top: 0.625rem;
-    padding: 0.625rem 0.875rem;
-    border-radius: var(--radius);
-    border: 1px dashed var(--warn-border);
-    background: var(--warn-bg);
-    color: var(--warn-ink);
-  }
-
-  /* Primary button */
-  .btn-primary {
+  .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
     min-height: 2.75rem;
-    padding: 0.5rem 1.125rem;
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: var(--on-accent);
-    font-size: 0.9375rem;
+    padding: 0 1.125rem;
+    border-radius: var(--radius-control);
     font-weight: 600;
-    transition:
-      transform 140ms var(--ease-out),
-      filter 150ms ease;
+    transition: transform 120ms ease, background-color 150ms ease;
   }
-  .btn-primary:active {
+  .btn:active {
     transform: scale(0.97);
   }
-  @media (hover: hover) and (pointer: fine) {
-    .btn-primary:hover {
-      filter: brightness(0.95);
+  .btn-primary {
+    background: var(--color-ink);
+    color: var(--color-white);
+  }
+  .btn-primary:hover {
+    background: color-mix(in srgb, var(--color-ink) 86%, var(--color-white));
+  }
+  .btn-secondary {
+    background: color-mix(in srgb, var(--color-white) 80%, transparent);
+    color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-line);
+  }
+  .btn-secondary:hover {
+    background: var(--color-white);
+  }
+  .btn-quiet {
+    padding-inline: 0;
+    color: var(--color-accent);
+  }
+
+  .skeleton {
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.5;
     }
   }
 
-  /* Toast / status note */
+  /* The one-line message after a press (note.tsx). */
   .note {
     position: fixed;
-    inset-inline: 1rem;
-    bottom: 1.25rem;
-    z-index: 40;
+    left: 50%;
+    bottom: max(1rem, env(safe-area-inset-bottom));
+    z-index: 60;
+    width: max-content;
+    max-width: min(30rem, calc(100vw - 2rem));
+    transform: translateX(-50%);
+  }
+  .note > span {
     display: flex;
-    justify-content: center;
-    pointer-events: none;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-control);
+    background: var(--color-ink);
+    color: var(--color-white);
+    box-shadow: 0 10px 30px -12px var(--color-ink);
+    animation: note-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
   }
-  .appear {
-    display: inline-flex;
-    max-width: 34rem;
-    padding: 0.75rem 1.125rem;
-    border-radius: var(--radius);
-    background: var(--ink);
-    color: var(--ground);
-    font-size: 1rem;
-    box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 18%, transparent);
-    pointer-events: auto;
-    transition:
-      opacity 200ms var(--ease-out),
-      transform 200ms var(--ease-out);
-    @starting-style {
-      opacity: 0;
+  @keyframes note-in {
+    from {
       transform: translateY(8px);
+      opacity: 0;
     }
-  }
-
-  /* Logo first-visit stroke draw */
-  :root[data-fresh] .logo path {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-    animation: draw-logo 360ms var(--glide) 40ms forwards;
-  }
-  :root[data-fresh] .logo circle {
-    opacity: 0;
-    transform-origin: 60px 60px;
-    transform: scale(0.85);
-    animation: pop-dot 220ms var(--ease-out) 220ms forwards;
-  }
-
-  /* Dark-mode circular view transition */
-  :root[data-reveal]::view-transition-old(root),
-  :root[data-reveal]::view-transition-new(root) {
-    animation: none;
-    mix-blend-mode: normal;
-  }
-  :root[data-reveal]::view-transition-new(root) {
-    z-index: 2;
-  }
-}
-
-@keyframes draw-logo {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes pop-dot {
-  to {
-    opacity: 1;
-    transform: scale(1);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* No travelling light: a lit border is simply indigo. */
+  .ab-light {
+    animation: none;
+    opacity: 0 !important;
+  }
+  .ab[data-lit],
+  .ab-host:focus-visible .ab {
+    background: var(--color-accent);
+  }
+  @media (hover: hover) {
+    .ab-host:hover .ab {
+      background: var(--color-accent);
+    }
+  }
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 }

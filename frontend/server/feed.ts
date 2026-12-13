@@ -14,15 +14,32 @@ export interface FeedItem {
   course: { id: number; name: string }
   title: string
   summary_el: string
-  summary_en: string
+  summary_en?: string
   published: string
   modified: string
   deadline: string | null
   deadline_evidence: { quote: string; page: number | null; source_id: string } | null
+  deadline_note?: string | null
   link: string
   attachments: string[]
   content_hash: string
+  details?: ItemDetails | null
   [key: string]: unknown
+}
+
+export interface ItemDetails {
+  goal?: string
+  deliverables?: string[]
+  requirements?: string[]
+  submission?: string
+  grading?: string
+  team?: string
+}
+
+/** Every free text in `details`, for the personal-data rules. */
+function detailTexts(d: ItemDetails | null | undefined): string[] {
+  if (!d) return []
+  return [d.goal, ...(d.deliverables ?? []), ...(d.requirements ?? []), d.submission, d.grading, d.team].filter((t): t is string => t !== undefined)
 }
 
 export interface Feed {
@@ -126,11 +143,13 @@ export function semanticProblems(feed: Feed, now = Date.now()): string[] {
       item.id,
       item.title,
       item.summary_el,
-      item.summary_en,
+      item.summary_en ?? '',
       item.course.name,
       ...item.attachments,
       item.deadline_evidence?.quote ?? '',
       item.deadline_evidence?.source_id ?? '',
+      item.deadline_note ?? '',
+      ...detailTexts(item.details),
       decoded(link.pathname + link.search + link.hash),
     ]
     for (const [what, pattern] of PERSONAL) if (texts.some((t) => pattern.test(t))) problems.push(`${at}: text contains ${what}`)

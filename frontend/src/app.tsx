@@ -1,20 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { StaleBanner } from './banners'
-import { CourseView } from './course-view'
+import { GradientBackground } from '@/components/ui/gradient-background'
 import { loadFeed } from './load'
 import { buildViewModel, getStaleInfo } from './model'
 import { Note } from './note'
-import { OverviewView } from './overview-view'
+import { AllPage, CoursePage, ItemPage, NotFound } from './pages'
+import { useRoute } from './route'
 import { readSavedFeed, saveFeed } from './saved'
-import { type ActiveView, MobileHeader, Sidebar } from './sidebar'
-import { EmptyState, ErrorState, LoadingState } from './states'
-import { useStored } from './stored'
-import { type Lang, TextContext, texts } from './text'
-import { useDark } from './theme'
+import { Shell } from './shell'
+import { text as t } from './text'
 import type { Feed } from './types'
+import { EmptyState, ErrorState, LoadingState, StaleBanner } from './ui'
 
 const REFRESH_MS = 5 * 60_000
-const browserLang: Lang = navigator.language.startsWith('el') ? 'el' : 'en'
 
 type Screen =
   | { kind: 'loading' }
@@ -23,12 +20,9 @@ type Screen =
   | { kind: 'ready'; feed: Feed; offlineSavedAt: number | null }
 
 export function App() {
-  const [lang, setLang] = useStored<Lang>('cue.lang', browserLang)
-  const [dark] = useDark()
   const [screen, setScreen] = useState<Screen>({ kind: 'loading' })
-  const [active, setActive] = useState<ActiveView>('overview')
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const t = texts[lang]
+  const route = useRoute()
 
   const started = useRef(0)
   const applied = useRef(0)
@@ -80,121 +74,60 @@ export function App() {
     }
   }, [refresh])
 
-  useEffect(() => {
-    document.documentElement.lang = lang
-  }, [lang])
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#111215' : '#ffffff')
-  }, [dark])
-
   const readyFeed = screen.kind === 'ready' ? screen.feed : null
   const vm = useMemo(() => (readyFeed ? buildViewModel(readyFeed, nowMs) : null), [readyFeed, nowMs])
   const stale = useMemo(() => (readyFeed ? getStaleInfo(readyFeed, nowMs) : null), [readyFeed, nowMs])
 
+  // A new page starts at the top, with focus on it for screen readers and keyboards.
   const mainRef = useRef<HTMLElement | null>(null)
-  const selectView = useCallback((next: ActiveView) => {
-    setActive(next)
-    window.scrollTo({ top: 0, behavior: 'instant' })
-    requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }))
-  }, [])
-
-  // Linear-style keyboard shortcuts: 0 = Overview, 1–9 = courses (instant, no animation).
+  const pageKey = route.page === 'all' ? `all:${route.tab}` : route.page === 'course' ? `course:${route.courseId}:${route.tab}` : `item:${route.itemId}`
+  const shownPage = useRef(pageKey)
   useEffect(() => {
-    if (!vm) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
-      const target = e.target as HTMLElement | null
-      const tag = target?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
-      if (e.key === '0') {
-        selectView('overview')
-      } else if (/^[1-9]$/.test(e.key)) {
-        const course = vm.courses[Number(e.key) - 1]
-        if (course) selectView(course.id)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [vm, selectView])
+    if (shownPage.current === pageKey) return
+    shownPage.current = pageKey
+    window.scrollTo({ top: 0, behavior: 'instant' })
+    mainRef.current?.focus({ preventScroll: true })
+  }, [pageKey])
 
-  const selectedCourse = vm && typeof active === 'number' ? vm.courses.find((c) => c.id === active) ?? null : null
-  const courses = vm?.courses ?? []
+  const course = vm && route.page === 'course' ? vm.courses.find((c) => c.id === route.courseId) ?? null : null
+  const itemCourse = vm && route.page === 'item' ? vm.find(route.itemId)?.course ?? null : null
+  const activeId = course ? `course:${course.id}` : itemCourse ? `course:${itemCourse.id}` : route.page === 'all' ? `all:${route.tab}` : ''
+
+  let page = null
+  if (screen.kind === 'loading') page = <LoadingState />
+  else if (screen.kind === 'empty') page = <EmptyState />
+  else if (screen.kind === 'error') page = <ErrorState onRetry={() => void refresh()} />
+  else if (vm) {
+    if (route.page === 'item') page = <ItemPage vm={vm} itemId={route.itemId} nowMs={nowMs} />
+    else if (course && route.page === 'course') page = <CoursePage key={course.id} course={course} tab={route.tab} nowMs={nowMs} />
+    else if (route.page === 'course') page = <NotFound />
+    else page = <AllPage vm={vm} tab={route.page === 'all' ? route.tab : 'deadlines'} nowMs={nowMs} />
+  }
 
   return (
-    <TextContext value={t}>
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-ink focus:px-4 focus:py-2 focus:text-ground"
-      >
+    <>
+      <GradientBackground />
+      {/* A button, not href="#main": the hash holds the page. */}
+      <button type="button" className="skip" onClick={() => mainRef.current?.focus()}>
         {t.skipToContent}
-      </a>
-
-      <div className="flex min-h-dvh flex-col bg-ground text-ink lg:flex-row">
-        <Sidebar
-          courses={courses}
-          active={selectedCourse ? selectedCourse.id : 'overview'}
-          onSelect={selectView}
-          deliverablesCount={vm?.deliverables.length ?? 0}
-          academicYear={readyFeed?.academic_year ?? null}
-          generatedAt={readyFeed?.generated_at ?? null}
-          stale={stale?.stale ?? false}
-          nowMs={nowMs}
-          lang={lang}
-          onLangChange={(next) => setLang(() => next)}
-        />
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          <MobileHeader
-            courses={courses}
-            active={selectedCourse ? selectedCourse.id : 'overview'}
-            onSelect={selectView}
-            academicYear={readyFeed?.academic_year ?? null}
-            generatedAt={readyFeed?.generated_at ?? null}
-            stale={stale?.stale ?? false}
-            nowMs={nowMs}
-            lang={lang}
-            onLangChange={(next) => setLang(() => next)}
-          />
-
-          <main
-            ref={mainRef}
-            id="main"
-            tabIndex={-1}
-            className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 focus:outline-none sm:px-8 sm:py-10 lg:px-12"
-          >
-            {screen.kind === 'ready' && stale && (
-              <StaleBanner
-                stale={stale}
-                generatedAt={screen.feed.generated_at}
-                offlineSavedAt={screen.offlineSavedAt}
-                nowMs={nowMs}
-              />
-            )}
-
-            {screen.kind === 'loading' && <LoadingState />}
-            {screen.kind === 'empty' && <EmptyState />}
-            {screen.kind === 'error' && <ErrorState onRetry={() => void refresh()} />}
-            {screen.kind === 'ready' && vm && (
-              selectedCourse ? (
-                <CourseView key={selectedCourse.id} course={selectedCourse} />
-              ) : (
-                <OverviewView
-                  deliverables={vm.deliverables}
-                  latestAnnouncements={vm.latestAnnouncements}
-                  onSelectCourse={selectView}
-                />
-              )
-            )}
-          </main>
-
-          <footer className="mx-auto w-full max-w-4xl border-t border-line px-4 py-6 text-base text-soft sm:px-8 lg:px-12">
-            <p className="max-w-[64ch]">{t.footerNote}</p>
-          </footer>
-        </div>
-      </div>
+      </button>
+      <Shell
+        courses={vm?.courses ?? []}
+        activeId={activeId}
+        activeIsPage={route.page !== 'item'}
+        generatedAt={readyFeed?.generated_at ?? null}
+        academicYear={readyFeed?.academic_year ?? null}
+        nowMs={nowMs}
+      >
+        <main ref={mainRef} id="main" tabIndex={-1} className="content">
+          {screen.kind === 'ready' && stale && (
+            <StaleBanner stale={stale} generatedAt={screen.feed.generated_at} offlineSavedAt={screen.offlineSavedAt} nowMs={nowMs} />
+          )}
+          {page}
+          {screen.kind !== 'loading' && <p className="mt-16 border-t border-line pt-6 text-soft">{t.footerNote}</p>}
+        </main>
+      </Shell>
       <Note />
-    </TextContext>
+    </>
   )
 }
