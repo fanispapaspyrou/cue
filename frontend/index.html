@@ -10,10 +10,51 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-180.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="canonical" href="https://cue-dmst.vercel.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="cue" />
+    <meta property="og:title" content="cue" />
+    <meta property="og:description" content="Οι εργασίες, οι προθεσμίες και οι ανακοινώσεις των μαθημάτων σου από το Moodle." />
+    <meta property="og:url" content="https://cue-dmst.vercel.app/" />
+    <meta property="og:image" content="https://cue-dmst.vercel.app/icons/512.png" />
+    <meta property="og:locale" content="el_GR" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "cue",
+        "url": "https://cue-dmst.vercel.app/",
+        "description": "Οι εργασίες, οι προθεσμίες και οι ανακοινώσεις των μαθημάτων σου από το Moodle.",
+        "inLanguage": "el"
+      }
+    </script>
     <title>cue</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown until React replaces it, and all that a reader without JavaScript gets. Facts from docs/SPEC.md. -->
+    <div id="root">
+      <main class="content">
+        <div class="reading">
+          <h1 class="page-title mb-3">cue</h1>
+          <p class="lead mb-8">
+            Οι εργασίες, οι προθεσμίες και οι ανακοινώσεις των μαθημάτων ενός έτους του Τμήματος Διοικητικής Επιστήμης και Τεχνολογίας (ΟΠΑ), σε μία σελίδα.
+          </p>
+          <h2 class="section-title">Τι θα βρεις</h2>
+          <ul class="bullets mb-8">
+            <li>Κάθε εργασία και προθεσμία, με την ημερομηνία της όταν αναφέρεται, και τις ανακοινώσεις κάθε μαθήματος.</li>
+            <li>Σύντομες περιλήψεις στα ελληνικά, με σύνδεσμο προς την πηγή στο Moodle.</li>
+            <li>Σήμανση «ανεπιβεβαίωτη» όταν μια ημερομηνία βρέθηκε μέσα σε κείμενο ή PDF.</li>
+          </ul>
+          <p class="mb-8">Μόνο περιλήψεις, χωρίς λογαριασμό. Επιβεβαίωνε πάντα τις προθεσμίες στο Moodle.</p>
+          <noscript><p class="mb-8">Η λίστα με τις προθεσμίες χρειάζεται JavaScript.</p></noscript>
+          <ul class="flex flex-wrap gap-x-6">
+            <li><a class="btn btn-quiet" href="https://edu.dmst.aueb.gr/">Άνοιγμα στο Moodle</a></li>
+            <li><a class="btn btn-quiet" href="/api/feed">Δεδομένα σε JSON</a></li>
+            <li><a class="btn btn-quiet" href="https://github.com/fanispapaspyrou/cue/issues">Επικοινωνία στο GitHub</a></li>
+          </ul>
+        </div>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
