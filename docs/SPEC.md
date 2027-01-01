@@ -98,6 +98,10 @@ with ajv against `schema/feed.schema.json`), `frontend/server/blob-store.ts` (st
 - When it was generated, and a stale warning when `generated_at` is over 24 hours old or
   `source_status.state` is not `ok`.
 - Clear empty and error states. Keeps the last good feed for offline use (PWA).
+- Readable without JavaScript (added 2027-01-01): `frontend/index.html` carries a static intro (what
+  cue is, links to Moodle, `/api/feed` and GitHub Issues for contact) that the app replaces on load,
+  plus canonical, Open Graph and `WebSite` JSON-LD tags. `public/sitemap.xml` lists the one address.
+  Feed items are not in the HTML.
 - Design rules in `frontend/README.md` and `PRODUCT.md`.
 
 ## Architecture decisions
@@ -122,6 +126,7 @@ with ajv against `schema/feed.schema.json`), `frontend/server/blob-store.ts` (st
 | Vercel | Hosts the page and the `/api/feed` function | `npx vercel` CLI or the Vercel MCP plugin |
 | Vercel Blob (private) | Store `cue-feed` (fra1): `feed.json` and `feed.previous.json` | `npx vercel blob` or the Vercel MCP plugin; token in env `BLOB_READ_WRITE_TOKEN` |
 | Moodle (edu.dmst.aueb.gr) | The source, read by Muse only | — |
+| Toldyou (usetoldyou.com) | Scans how well AI agents can read the page; not used at runtime | Local `toldyou` skill; `public/.well-known/toldyou-verify.txt` proves we own the domain |
 
 Removed in M1: the Python backend (fetch, Haiku extraction, eval, check, schedule, publish), the
 Anthropic API, Supabase (database, sign-in, account deletion), opportunities (events, hackathons),
